@@ -5,3 +5,13 @@ CMakeCache.txt
 cmake_install.cmake
 Makefile
 *.user
+*.pro.user
+*.o
+*.d
+*.img
+*.sym
+*.asm
+fs.img
+xv6.img
+moc_*
+ui_*
