@@ -5,9 +5,39 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <cstring>
+#include <csignal>
+#include <cerrno>
+
+static volatile sig_atomic_t g_workerStop = 0;
+
+static void handleWorkerSigint(int signum)
+{
+    (void)signum;
+    g_workerStop = 1;
+    const char msg[] = "\n[DeviceWorker] SIGINT received. Exiting cleanly...\n";
+    ssize_t unused = ::write(STDOUT_FILENO, msg, sizeof(msg) - 1);
+    (void)unused;
+}
+
+static void installWorkerSignals()
+{
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handleWorkerSigint;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, nullptr);
+
+    struct sigaction saPipe;
+    std::memset(&saPipe, 0, sizeof(saPipe));
+    saPipe.sa_handler = SIG_IGN;
+    sigemptyset(&saPipe.sa_mask);
+    sigaction(SIGPIPE, &saPipe, nullptr);
+}
 
 int main(int argc, char *argv[])
 {
+    installWorkerSignals();
+
     std::string command;
 
     std::cout << "Device Worker Process Started!" << std::endl;
@@ -21,6 +51,9 @@ int main(int argc, char *argv[])
 
         if (readFd == -1)
         {
+            if (g_workerStop || errno == EINTR) {
+                return 0;
+            }
             perror("FIFO read open failed");
             return 1;
         }
@@ -33,7 +66,7 @@ int main(int argc, char *argv[])
 
         close(readFd);
 
-        if (bytesRead > 0)
+        if (bytesRead > 0 && !g_workerStop)
         {
             command = buffer;
 
@@ -44,6 +77,9 @@ int main(int argc, char *argv[])
 
             if (writeFd == -1)
             {
+                if (g_workerStop || errno == EINTR) {
+                    return 0;
+                }
                 perror("FIFO write open failed");
                 return 1;
             }
@@ -60,7 +96,7 @@ int main(int argc, char *argv[])
     }
     else
     {
-        if (std::getline(std::cin, command))
+        if (!g_workerStop && std::getline(std::cin, command))
         {
             std::cout << "Command received from Parent: "
                       << command << std::endl;

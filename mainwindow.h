@@ -3,9 +3,14 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <QCloseEvent>
+#include <QTimer>
 #include "devicemanager.h"
 #include <thread>
 #include <atomic>
+#include <csignal>
+
+extern volatile sig_atomic_t g_shutdownRequested;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -21,6 +26,9 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
 private:
     Ui::MainWindow *ui;
 
@@ -28,10 +36,17 @@ private:
 
     void updateDeviceStatus(int index, bool status);
     void updateActiveDevices();
-   void runDeviceWorker(const QString &command);
+    void runDeviceWorker(const QString &command);
     void startFifoListener();
-   std::thread fifoThread;
-   std::atomic<bool> stopFifoListener{false};
+    QString fifoRuleToDevicePath() const;
+    QString fifoDeviceToRulePath() const;
+    void ensureFifosExist();
+    void performCleanShutdown();
+
+    std::thread fifoThread;
+    std::atomic<bool> stopFifoListener{false};
+    QTimer *shutdownTimer = nullptr;
+    bool shutdownDone = false;
 };
 
 #endif // MAINWINDOW_H

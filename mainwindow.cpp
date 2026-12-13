@@ -70,7 +70,17 @@ MainWindow::MainWindow(QWidget *parent)
 
     updateActiveDevices();
 
+    ensureFifosExist();
     startFifoListener();
+
+    shutdownTimer = new QTimer(this);
+    connect(shutdownTimer, &QTimer::timeout, this, [this]() {
+        if (g_shutdownRequested) {
+            shutdownTimer->stop();
+            close();
+        }
+    });
+    shutdownTimer->start(100);
 }
 void MainWindow::updateDeviceStatus(int index, bool status)
 {
@@ -227,13 +237,33 @@ void MainWindow::runDeviceWorker(const QString &command)
     }
 }
 
+QString MainWindow::fifoRuleToDevicePath() const
+{
+    return QCoreApplication::applicationDirPath() + "/rule_to_device";
+}
+
+QString MainWindow::fifoDeviceToRulePath() const
+{
+    return QCoreApplication::applicationDirPath() + "/device_to_rule";
+}
+
+void MainWindow::ensureFifosExist()
+{
+    auto createFifo = [](const QString &path) {
+        QByteArray pathBytes = path.toLocal8Bit();
+        if (mkfifo(pathBytes.constData(), 0666) == -1 && errno != EEXIST) {
+            perror("mkfifo failed");
+        }
+    };
+
+    createFifo(fifoRuleToDevicePath());
+    createFifo(fifoDeviceToRulePath());
+}
+
 void MainWindow::startFifoListener()
 {
-    QString fifoPath =
-        QCoreApplication::applicationDirPath() + "/rule_to_device";
-
-    QString responsePath =
-        QCoreApplication::applicationDirPath() + "/device_to_rule";
+    QString fifoPath = fifoRuleToDevicePath();
+    QString responsePath = fifoDeviceToRulePath();
 
     fifoThread = std::thread([this, fifoPath, responsePath]() {
 
@@ -250,7 +280,7 @@ void MainWindow::startFifoListener()
             return;
         }
 
-        while (!stopFifoListener) {
+        while (!stopFifoListener && !g_shutdownRequested) {
 
             char buffer[256] = {0};
 
@@ -270,11 +300,11 @@ void MainWindow::startFifoListener()
                 if (parts.size() == 4) {
 
                     bool validId;
-                    int deviceId = parts[0].toInt(&validId);
+                    int deviceId = parts[0].trimmed().toInt(&validId);
 
                     if (validId && deviceId >= 1 && deviceId <= 5) {
 
-                        bool status = (parts[2] == "ON");
+                        bool status = (parts[2].trimmed().toUpper() == "ON");
 
                         QMetaObject::invokeMethod(
                             this,
@@ -315,18 +345,62 @@ void MainWindow::startFifoListener()
         }
 
         ::close(fd);
+        printf("[M3] FIFO listener stopped and descriptor closed.\n");
+        std::fflush(stdout);
     });
 }
 
-
-
-MainWindow::~MainWindow()
+void MainWindow::performCleanShutdown()
 {
+    if (shutdownDone) {
+        return;
+    }
+    shutdownDone = true;
+
+    printf("[M3] Performing clean shutdown...\n");
+    std::fflush(stdout);
+
+    if (shutdownTimer && shutdownTimer->isActive()) {
+        shutdownTimer->stop();
+    }
+
     stopFifoListener = true;
 
     if (fifoThread.joinable()) {
         fifoThread.join();
     }
 
+    // Reap any remaining child processes to prevent zombies
+    int status = 0;
+    pid_t reapedPid;
+    while ((reapedPid = waitpid(-1, &status, WNOHANG)) > 0) {
+        printf("[M3] Reaped child process PID: %d\n", reapedPid);
+    }
+
+    auto removeFifo = [](const QString &path) {
+        QByteArray pathBytes = path.toLocal8Bit();
+        if (::unlink(pathBytes.constData()) == 0) {
+            printf("[M3] Removed FIFO: %s\n", pathBytes.constData());
+        } else if (errno != ENOENT) {
+            perror("unlink FIFO failed");
+        }
+    };
+
+    removeFifo(fifoRuleToDevicePath());
+    removeFifo(fifoDeviceToRulePath());
+
+    printf("[M3] Clean shutdown complete.\n");
+    std::fflush(stdout);
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    performCleanShutdown();
+    event->accept();
+}
+
+MainWindow::~MainWindow()
+{
+    performCleanShutdown();
     delete ui;
 }
