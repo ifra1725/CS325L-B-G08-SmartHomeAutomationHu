@@ -12,6 +12,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
+find_package(Threads REQUIRED)
 
 set(PROJECT_SOURCES
     main.cpp
@@ -47,7 +48,7 @@ else()
 
 endif()
 
-target_link_libraries(SmartHomeGUI PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+target_link_libraries(SmartHomeGUI PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Threads::Threads)
 
 if(${QT_VERSION} VERSION_LESS 6.1.0)
     set(BUNDLE_ID_OPTION MACOSX_BUNDLE_GUI_IDENTIFIER com.example.SmartHomeGUI)

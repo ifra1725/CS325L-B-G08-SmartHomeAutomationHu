@@ -6,7 +6,7 @@
 #include <QCloseEvent>
 #include <QTimer>
 #include "devicemanager.h"
-#include <thread>
+#include <pthread.h>
 #include <atomic>
 #include <csignal>
 
@@ -37,14 +37,21 @@ private:
     void updateDeviceStatus(int index, bool status);
     void updateActiveDevices();
     void runDeviceWorker(const QString &command);
-    void startFifoListener();
+    void startWorkerThreads();
+    void commandReceiverLoop();
+    void statusUpdateLoop();
+    static void* commandThreadEntry(void *arg);
+    static void* statusThreadEntry(void *arg);
     QString fifoRuleToDevicePath() const;
     QString fifoDeviceToRulePath() const;
     void ensureFifosExist();
     void performCleanShutdown();
 
-    std::thread fifoThread;
-    std::atomic<bool> stopFifoListener{false};
+    pthread_t commandThread{};
+    pthread_t statusThread{};
+    bool commandThreadCreated = false;
+    bool statusThreadCreated = false;
+    std::atomic<bool> stopThreads{false};
     QTimer *shutdownTimer = nullptr;
     bool shutdownDone = false;
 };

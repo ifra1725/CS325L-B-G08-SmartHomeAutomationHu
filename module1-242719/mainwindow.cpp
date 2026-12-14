@@ -13,13 +13,12 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cerrno>
-#include <QThread>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 
 #include <QMetaObject>
 #include <QStringList>
-#include <thread>
 #include <atomic>
 
 MainWindow::MainWindow(QWidget *parent)
@@ -71,7 +70,7 @@ MainWindow::MainWindow(QWidget *parent)
     updateActiveDevices();
 
     ensureFifosExist();
-    startFifoListener();
+    startWorkerThreads();
 
     shutdownTimer = new QTimer(this);
     connect(shutdownTimer, &QTimer::timeout, this, [this]() {
@@ -260,94 +259,166 @@ void MainWindow::ensureFifosExist()
     createFifo(fifoDeviceToRulePath());
 }
 
-void MainWindow::startFifoListener()
+void* MainWindow::commandThreadEntry(void *arg)
 {
+    auto *self = static_cast<MainWindow*>(arg);
+    self->commandReceiverLoop();
+    return nullptr;
+}
+
+void* MainWindow::statusThreadEntry(void *arg)
+{
+    auto *self = static_cast<MainWindow*>(arg);
+    self->statusUpdateLoop();
+    return nullptr;
+}
+
+void MainWindow::startWorkerThreads()
+{
+    stopThreads = false;
+
+    int rcCmd = pthread_create(&commandThread, nullptr, &MainWindow::commandThreadEntry, this);
+    if (rcCmd == 0) {
+        commandThreadCreated = true;
+        printf("[M4] Command receiver thread started (TID: %lu)\n",
+               static_cast<unsigned long>(commandThread));
+    } else {
+        fprintf(stderr, "[M4] Failed to create command thread: %s\n", std::strerror(rcCmd));
+    }
+
+    // Non-default pthread attribute: explicit 1 MB stack size for Status Update Thread
+    pthread_attr_t statusAttr;
+    pthread_attr_init(&statusAttr);
+    const size_t desiredStackSize = 1024 * 1024; // 1 MB
+    int rcAttr = pthread_attr_setstacksize(&statusAttr, desiredStackSize);
+    if (rcAttr != 0) {
+        fprintf(stderr, "[M4] pthread_attr_setstacksize failed: %s\n", std::strerror(rcAttr));
+    }
+    pthread_attr_setdetachstate(&statusAttr, PTHREAD_CREATE_JOINABLE);
+
+    size_t configuredStackSize = 0;
+    pthread_attr_getstacksize(&statusAttr, &configuredStackSize);
+    printf("[M4] Status thread attribute configured: stack size = %zu bytes (1 MB)\n",
+           configuredStackSize);
+
+    int rcStatus = pthread_create(&statusThread, &statusAttr, &MainWindow::statusThreadEntry, this);
+    pthread_attr_destroy(&statusAttr);
+
+    if (rcStatus == 0) {
+        statusThreadCreated = true;
+        printf("[M4] Status update thread started (TID: %lu)\n",
+               static_cast<unsigned long>(statusThread));
+    } else {
+        fprintf(stderr, "[M4] Failed to create status thread: %s\n", std::strerror(rcStatus));
+    }
+
+    std::fflush(stdout);
+}
+
+void MainWindow::commandReceiverLoop()
+{
+    printf("[M4] Command receiver thread running (pthread_self: %lu)\n",
+           static_cast<unsigned long>(pthread_self()));
+    std::fflush(stdout);
+
     QString fifoPath = fifoRuleToDevicePath();
     QString responsePath = fifoDeviceToRulePath();
 
-    fifoThread = std::thread([this, fifoPath, responsePath]() {
+    QByteArray fifoData = fifoPath.toLocal8Bit();
+    QByteArray responseFifoData = responsePath.toLocal8Bit();
 
-        QByteArray fifoData = fifoPath.toLocal8Bit();
-        QByteArray responseFifoData = responsePath.toLocal8Bit();
+    int fd = open(fifoData.constData(), O_RDWR | O_NONBLOCK);
+    if (fd == -1) {
+        perror("FIFO open failed");
+        return;
+    }
 
-        int fd = open(
-            fifoData.constData(),
-            O_RDWR | O_NONBLOCK
-            );
+    QString pendingBuffer;
 
-        if (fd == -1) {
-            perror("FIFO open failed");
-            return;
-        }
+    while (!stopThreads && !g_shutdownRequested) {
 
-        while (!stopFifoListener && !g_shutdownRequested) {
+        char buffer[256] = {0};
 
-            char buffer[256] = {0};
+        ssize_t bytesRead = read(fd, buffer, sizeof(buffer) - 1);
 
-            ssize_t bytesRead = read(
-                fd,
-                buffer,
-                sizeof(buffer) - 1
-                );
+        if (bytesRead > 0) {
+            pendingBuffer += QString::fromLocal8Bit(buffer, bytesRead);
 
-            if (bytesRead > 0) {
+            int newlineIdx;
+            while ((newlineIdx = pendingBuffer.indexOf('\n')) != -1) {
+                QString command = pendingBuffer.left(newlineIdx).trimmed();
+                pendingBuffer.remove(0, newlineIdx + 1);
 
-                QString command =
-                    QString::fromLocal8Bit(buffer, bytesRead).trimmed();
+                if (command.isEmpty()) {
+                    continue;
+                }
 
                 QStringList parts = command.split(',');
-
                 if (parts.size() == 4) {
-
-                    bool validId;
+                    bool validId = false;
                     int deviceId = parts[0].trimmed().toInt(&validId);
 
                     if (validId && deviceId >= 1 && deviceId <= 5) {
-
                         bool status = (parts[2].trimmed().toUpper() == "ON");
 
-                        QMetaObject::invokeMethod(
-                            this,
-                            [this, deviceId, status]() {
-
-                                deviceManager.setDeviceStatus(
-                                    deviceId - 1, status
-                                    );
-
-                                updateActiveDevices();
-                            },
-                            Qt::QueuedConnection
+                        if (!stopThreads && !g_shutdownRequested) {
+                            QMetaObject::invokeMethod(
+                                this,
+                                [this, deviceId, status]() {
+                                    deviceManager.setDeviceStatus(deviceId - 1, status);
+                                    updateActiveDevices();
+                                },
+                                Qt::QueuedConnection
                             );
+                        }
 
                         QString response = command + "\n";
                         QByteArray responseData = response.toLocal8Bit();
 
-                        int writeFd = open(
-                            responseFifoData.constData(),
-                            O_WRONLY | O_NONBLOCK
-                            );
-
+                        int writeFd = open(responseFifoData.constData(), O_WRONLY | O_NONBLOCK);
                         if (writeFd != -1) {
-
-                            write(
-                                writeFd,
-                                responseData.constData(),
-                                responseData.size()
-                                );
-
+                            write(writeFd, responseData.constData(), responseData.size());
                             ::close(writeFd);
                         }
                     }
                 }
             }
-
-            usleep(100000);
         }
 
-        ::close(fd);
-        printf("[M3] FIFO listener stopped and descriptor closed.\n");
-        std::fflush(stdout);
-    });
+        usleep(100000);
+    }
+
+    ::close(fd);
+    printf("[M3/M4] Command receiver thread stopped and FIFO descriptor closed.\n");
+    std::fflush(stdout);
+}
+
+void MainWindow::statusUpdateLoop()
+{
+    printf("[M4] Status update thread running (pthread_self: %lu)\n",
+           static_cast<unsigned long>(pthread_self()));
+    std::fflush(stdout);
+
+    int tickCount = 0;
+
+    while (!stopThreads && !g_shutdownRequested) {
+        usleep(100000); // 100 ms sleep so shutdown remains fast
+        tickCount++;
+
+        // Every 1 second (10 ticks), refresh GUI status non-blockingly
+        if (tickCount % 10 == 0 && !stopThreads && !g_shutdownRequested) {
+            QMetaObject::invokeMethod(
+                this,
+                [this]() {
+                    updateActiveDevices();
+                },
+                Qt::QueuedConnection
+            );
+        }
+    }
+
+    printf("[M4] Status update thread stopped.\n");
+    std::fflush(stdout);
 }
 
 void MainWindow::performCleanShutdown()
@@ -364,10 +435,18 @@ void MainWindow::performCleanShutdown()
         shutdownTimer->stop();
     }
 
-    stopFifoListener = true;
+    stopThreads = true;
 
-    if (fifoThread.joinable()) {
-        fifoThread.join();
+    if (commandThreadCreated) {
+        pthread_join(commandThread, nullptr);
+        commandThreadCreated = false;
+        printf("[M4] Command receiver thread joined.\n");
+    }
+
+    if (statusThreadCreated) {
+        pthread_join(statusThread, nullptr);
+        statusThreadCreated = false;
+        printf("[M4] Status update thread joined.\n");
     }
 
     // Reap any remaining child processes to prevent zombies
