@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cerrno>
 #include <cstring>
+#include <cstddef>
 #include <fcntl.h>
 #include <sys/stat.h>
 
@@ -381,8 +382,8 @@ void MainWindow::commandReceiverLoop()
 
                         // M5 Producer: push task under mutex, then signal semaphore
                         pthread_mutex_lock(&queueMutex);
-                        taskQueue.push(task);
-                        size_t pendingCount = taskQueue.size();
+                        pendingTasks.push_back(task);
+                        size_t pendingCount = pendingTasks.size();
                         pthread_mutex_unlock(&queueMutex);
 
                         sem_post(&taskSem);
@@ -432,11 +433,21 @@ void MainWindow::statusUpdateLoop()
 
         DeviceTask task{};
         bool hasTask = false;
+        const char *policyLabel = "FCFS";
 
         pthread_mutex_lock(&queueMutex);
-        if (!taskQueue.empty()) {
-            task = taskQueue.front();
-            taskQueue.pop();
+        if (!pendingTasks.empty()) {
+            size_t chosenIdx = 0;
+            if (activePolicy == SchedulingPolicy::PRIORITY) {
+                policyLabel = "Priority";
+                for (size_t i = 1; i < pendingTasks.size(); ++i) {
+                    if (pendingTasks[i].priority < pendingTasks[chosenIdx].priority) {
+                        chosenIdx = i;
+                    }
+                }
+            }
+            task = pendingTasks[chosenIdx];
+            pendingTasks.erase(pendingTasks.begin() + static_cast<std::ptrdiff_t>(chosenIdx));
             hasTask = true;
         }
         pthread_mutex_unlock(&queueMutex);
@@ -448,7 +459,8 @@ void MainWindow::statusUpdateLoop()
         // Update shared 5-device array (protected internally by devicesMutex)
         deviceManager.setDeviceStatus(task.deviceId - 1, task.status);
 
-        printf("[M5] Consumer processed Device %d (%s) -> %s (priority %d)\n",
+        printf("[M5/M6] Consumer (%s) processed Device %d (%s) -> %s (priority %d)\n",
+               policyLabel,
                task.deviceId,
                task.deviceName.toLocal8Bit().constData(),
                task.status ? "ON" : "OFF",

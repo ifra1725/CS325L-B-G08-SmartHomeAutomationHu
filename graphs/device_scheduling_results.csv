@@ -1,0 +1,11 @@
+task_count,algorithm,avg_waiting_ms,avg_turnaround_ms,avg_response_ms
+5,FCFS,31.40,50.60,31.40
+5,Priority,27.80,47.00,27.80
+10,FCFS,62.70,80.40,62.70
+10,Priority,48.90,66.60,48.90
+20,FCFS,124.35,140.70,124.35
+20,Priority,82.65,99.00,82.65
+40,FCFS,246.85,263.07,246.85
+40,Priority,158.18,174.40,158.18
+80,FCFS,491.84,508.07,491.84
+80,Priority,311.96,328.20,311.96

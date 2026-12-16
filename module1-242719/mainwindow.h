@@ -6,9 +6,10 @@
 #include <QCloseEvent>
 #include <QTimer>
 #include "devicemanager.h"
+#include "scheduler.h"
 #include <pthread.h>
 #include <semaphore.h>
-#include <queue>
+#include <vector>
 #include <atomic>
 #include <csignal>
 
@@ -63,8 +64,9 @@ private:
     bool statusThreadCreated = false;
     std::atomic<bool> stopThreads{false};
 
-    // M5 Synchronization: mutex protects taskQueue, semaphore counts pending tasks
-    std::queue<DeviceTask> taskQueue;
+    // M5/M6 Synchronization & Scheduling: mutex protects pendingTasks, semaphore counts tasks
+    std::vector<DeviceTask> pendingTasks;
+    SchedulingPolicy activePolicy = SchedulingPolicy::PRIORITY;
     pthread_mutex_t queueMutex{};
     sem_t taskSem{};
     bool syncInitialized = false;
