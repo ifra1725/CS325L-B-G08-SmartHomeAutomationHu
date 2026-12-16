@@ -6,9 +6,20 @@
 #include <QCloseEvent>
 #include <QTimer>
 #include "devicemanager.h"
+#include "scheduler.h"
 #include <pthread.h>
+#include <semaphore.h>
+#include <vector>
 #include <atomic>
 #include <csignal>
+
+struct DeviceTask {
+    int deviceId;
+    QString deviceName;
+    bool status;
+    int priority;
+    QString rawCommand;
+};
 
 extern volatile sig_atomic_t g_shutdownRequested;
 
@@ -52,6 +63,14 @@ private:
     bool commandThreadCreated = false;
     bool statusThreadCreated = false;
     std::atomic<bool> stopThreads{false};
+
+    // M5/M6 Synchronization & Scheduling: mutex protects pendingTasks, semaphore counts tasks
+    std::vector<DeviceTask> pendingTasks;
+    SchedulingPolicy activePolicy = SchedulingPolicy::PRIORITY;
+    pthread_mutex_t queueMutex{};
+    sem_t taskSem{};
+    bool syncInitialized = false;
+
     QTimer *shutdownTimer = nullptr;
     bool shutdownDone = false;
 };

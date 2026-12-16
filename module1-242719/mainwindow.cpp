@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cerrno>
 #include <cstring>
+#include <cstddef>
 #include <fcntl.h>
 #include <sys/stat.h>
 
@@ -69,6 +70,16 @@ MainWindow::MainWindow(QWidget *parent)
 
     updateActiveDevices();
 
+    if (pthread_mutex_init(&queueMutex, nullptr) != 0) {
+        perror("pthread_mutex_init failed");
+    }
+    if (sem_init(&taskSem, 0, 0) != 0) {
+        perror("sem_init failed");
+    }
+    syncInitialized = true;
+    printf("[M5] Queue mutex and counting semaphore initialized.\n");
+    std::fflush(stdout);
+
     ensureFifosExist();
     startWorkerThreads();
 
@@ -83,14 +94,14 @@ MainWindow::MainWindow(QWidget *parent)
 }
 void MainWindow::updateDeviceStatus(int index, bool status)
 {
-    Device* devices = deviceManager.getDevices();
+    std::string deviceName = deviceManager.getDeviceName(index);
 
     QString action = status ? "ON" : "OFF";
 
     QString command =
         QString("%1,%2,%3,%4")
             .arg(index + 1)
-            .arg(QString::fromStdString(devices[index].name))
+            .arg(QString::fromStdString(deviceName))
             .arg(action)
             .arg(2);
 
@@ -100,7 +111,7 @@ void MainWindow::updateDeviceStatus(int index, bool status)
 
     updateActiveDevices();
 
-    QString message = QString::fromStdString(devices[index].name) +
+    QString message = QString::fromStdString(deviceName) +
                       (status ? " is ON" : " is OFF");
 
     QMessageBox::information(this, "Device Status", message);
@@ -108,9 +119,9 @@ void MainWindow::updateDeviceStatus(int index, bool status)
 
 void MainWindow::updateActiveDevices()
 {
-    Device* devices = deviceManager.getDevices();
-
-    int activeCount = deviceManager.getActiveDevices();
+    bool statuses[5] = {false};
+    int activeCount = 0;
+    deviceManager.getDeviceSnapshot(statuses, activeCount);
 
     ui->totalDevicesLabel->setText("Total Devices: 5");
 
@@ -128,7 +139,7 @@ void MainWindow::updateActiveDevices()
 
     for (int i = 0; i < 5; i++) {
 
-        if (devices[i].status) {
+        if (statuses[i]) {
 
             statusLabels[i]->setText("Status: ON");
 
@@ -322,10 +333,7 @@ void MainWindow::commandReceiverLoop()
     std::fflush(stdout);
 
     QString fifoPath = fifoRuleToDevicePath();
-    QString responsePath = fifoDeviceToRulePath();
-
     QByteArray fifoData = fifoPath.toLocal8Bit();
-    QByteArray responseFifoData = responsePath.toLocal8Bit();
 
     int fd = open(fifoData.constData(), O_RDWR | O_NONBLOCK);
     if (fd == -1) {
@@ -359,27 +367,34 @@ void MainWindow::commandReceiverLoop()
                     int deviceId = parts[0].trimmed().toInt(&validId);
 
                     if (validId && deviceId >= 1 && deviceId <= 5) {
-                        bool status = (parts[2].trimmed().toUpper() == "ON");
-
-                        if (!stopThreads && !g_shutdownRequested) {
-                            QMetaObject::invokeMethod(
-                                this,
-                                [this, deviceId, status]() {
-                                    deviceManager.setDeviceStatus(deviceId - 1, status);
-                                    updateActiveDevices();
-                                },
-                                Qt::QueuedConnection
-                            );
+                        bool validPriority = false;
+                        int priority = parts[3].trimmed().toInt(&validPriority);
+                        if (!validPriority || priority < 1) {
+                            priority = 2;
                         }
 
-                        QString response = command + "\n";
-                        QByteArray responseData = response.toLocal8Bit();
+                        DeviceTask task;
+                        task.deviceId = deviceId;
+                        task.deviceName = parts[1].trimmed();
+                        task.status = (parts[2].trimmed().toUpper() == "ON");
+                        task.priority = priority;
+                        task.rawCommand = command;
 
-                        int writeFd = open(responseFifoData.constData(), O_WRONLY | O_NONBLOCK);
-                        if (writeFd != -1) {
-                            write(writeFd, responseData.constData(), responseData.size());
-                            ::close(writeFd);
-                        }
+                        // M5 Producer: push task under mutex, then signal semaphore
+                        pthread_mutex_lock(&queueMutex);
+                        pendingTasks.push_back(task);
+                        size_t pendingCount = pendingTasks.size();
+                        pthread_mutex_unlock(&queueMutex);
+
+                        sem_post(&taskSem);
+
+                        printf("[M5] Queued FIFO command: Device %d (%s) -> %s (priority %d). Pending: %zu\n",
+                               task.deviceId,
+                               task.deviceName.toLocal8Bit().constData(),
+                               task.status ? "ON" : "OFF",
+                               task.priority,
+                               pendingCount);
+                        std::fflush(stdout);
                     }
                 }
             }
@@ -399,14 +414,60 @@ void MainWindow::statusUpdateLoop()
            static_cast<unsigned long>(pthread_self()));
     std::fflush(stdout);
 
-    int tickCount = 0;
+    QString responsePath = fifoDeviceToRulePath();
+    QByteArray responseFifoData = responsePath.toLocal8Bit();
 
     while (!stopThreads && !g_shutdownRequested) {
-        usleep(100000); // 100 ms sleep so shutdown remains fast
-        tickCount++;
+        // M5 Consumer: wait on counting semaphore for next queued task
+        if (sem_wait(&taskSem) == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("sem_wait failed");
+            break;
+        }
 
-        // Every 1 second (10 ticks), refresh GUI status non-blockingly
-        if (tickCount % 10 == 0 && !stopThreads && !g_shutdownRequested) {
+        if (stopThreads || g_shutdownRequested) {
+            break;
+        }
+
+        DeviceTask task{};
+        bool hasTask = false;
+        const char *policyLabel = "FCFS";
+
+        pthread_mutex_lock(&queueMutex);
+        if (!pendingTasks.empty()) {
+            size_t chosenIdx = 0;
+            if (activePolicy == SchedulingPolicy::PRIORITY) {
+                policyLabel = "Priority";
+                for (size_t i = 1; i < pendingTasks.size(); ++i) {
+                    if (pendingTasks[i].priority < pendingTasks[chosenIdx].priority) {
+                        chosenIdx = i;
+                    }
+                }
+            }
+            task = pendingTasks[chosenIdx];
+            pendingTasks.erase(pendingTasks.begin() + static_cast<std::ptrdiff_t>(chosenIdx));
+            hasTask = true;
+        }
+        pthread_mutex_unlock(&queueMutex);
+
+        if (!hasTask) {
+            continue;
+        }
+
+        // Update shared 5-device array (protected internally by devicesMutex)
+        deviceManager.setDeviceStatus(task.deviceId - 1, task.status);
+
+        printf("[M5/M6] Consumer (%s) processed Device %d (%s) -> %s (priority %d)\n",
+               policyLabel,
+               task.deviceId,
+               task.deviceName.toLocal8Bit().constData(),
+               task.status ? "ON" : "OFF",
+               task.priority);
+        std::fflush(stdout);
+
+        if (!stopThreads && !g_shutdownRequested) {
             QMetaObject::invokeMethod(
                 this,
                 [this]() {
@@ -414,6 +475,15 @@ void MainWindow::statusUpdateLoop()
                 },
                 Qt::QueuedConnection
             );
+        }
+
+        QString response = task.rawCommand + "\n";
+        QByteArray responseData = response.toLocal8Bit();
+
+        int writeFd = open(responseFifoData.constData(), O_WRONLY | O_NONBLOCK);
+        if (writeFd != -1) {
+            write(writeFd, responseData.constData(), responseData.size());
+            ::close(writeFd);
         }
     }
 
@@ -437,6 +507,11 @@ void MainWindow::performCleanShutdown()
 
     stopThreads = true;
 
+    // Wake statusThread if it is waiting on sem_wait(&taskSem)
+    if (syncInitialized) {
+        sem_post(&taskSem);
+    }
+
     if (commandThreadCreated) {
         pthread_join(commandThread, nullptr);
         commandThreadCreated = false;
@@ -447,6 +522,13 @@ void MainWindow::performCleanShutdown()
         pthread_join(statusThread, nullptr);
         statusThreadCreated = false;
         printf("[M4] Status update thread joined.\n");
+    }
+
+    if (syncInitialized) {
+        sem_destroy(&taskSem);
+        pthread_mutex_destroy(&queueMutex);
+        syncInitialized = false;
+        printf("[M5] Queue mutex and semaphore destroyed.\n");
     }
 
     // Reap any remaining child processes to prevent zombies

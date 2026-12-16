@@ -21,6 +21,8 @@ set(PROJECT_SOURCES
     mainwindow.ui
     devicemanager.h
     devicemanager.cpp
+    scheduler.h
+    scheduler.cpp
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -76,4 +78,10 @@ endif()
 
 add_executable(DeviceWorker
     deviceworker.cpp
+)
+
+add_executable(SchedulingBenchmark
+    benchmark_main.cpp
+    scheduler.cpp
+    scheduler.h
 )
