@@ -11,6 +11,9 @@
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
+#include <semaphore.h>
+#include <queue>
+#include <vector>
 
 std::atomic<bool> stopRequested{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
@@ -29,43 +32,8 @@ bool createFIFO(const char* name)
            S_ISFIFO(info.st_mode);
 }
 
-bool readSensor(std::string& event)
-{
-    int fd = open("sensor_to_rule", O_RDONLY | O_NONBLOCK);
-    if (fd == -1)
-        return false;
-    bool complete = false;
-    while (!stopRequested)
-    {
-        pollfd input{fd, POLLIN, 0};
-        int ready = poll(&input, 1, 100);
-        if (ready == 0 || (ready < 0 && errno == EINTR))
-            continue;
-        if (ready < 0 || (input.revents & (POLLERR | POLLNVAL)))
-            break;
-        char ch;
-        ssize_t count = read(fd, &ch, 1);
-        if (count == 1)
-        {
-            if (ch == '\n')
-            {
-                complete = !event.empty();
-                break;
-            }
-            event += ch;
-            if (event.size() > 500)
-                break;
-        }
-        else if (count < 0 && (errno == EINTR || errno == EAGAIN))
-            continue;
-        else
-            break;
-    }
-    close(fd);
-    return complete && !stopRequested;
-}
-
-int runWorker(std::string event)
+int runWorker(std::string event, const char* type,
+              const char* threshold, const char* command)
 {
     if (stopRequested)
         return 130;
@@ -88,7 +56,8 @@ int runWorker(std::string event)
         if (fd[0] != STDIN_FILENO)
             close(fd[0]);
         std::signal(SIGINT, SIG_DFL);
-        execl("./RuleWorker", "RuleWorker", nullptr);
+        execl("./RuleWorker", "RuleWorker", type, threshold,
+              command, static_cast<char*>(nullptr));
         _exit(1);
     }
     close(fd[0]);
@@ -121,31 +90,181 @@ int runWorker(std::string event)
     return sent ? WEXITSTATUS(status) : 1;
 }
 
-struct ThreadData
+// One default rule; the list can be extended in M7.
+struct Rule
 {
-    pthread_t input{};
-    std::string event;
-    bool valid = false;
-    int result = 1;
+    std::string type;
+    std::string threshold;
+    std::string command;
+    bool enabled;
 };
+
+struct SharedData
+{
+    pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    sem_t jobs;
+    std::queue<std::string> events;
+    std::vector<Rule> rules{{"light", "30", "1,Living Room Light,ON,2", true}};
+    int processed = 0;
+    int failed = 0;
+    int lastResult = 0;
+    bool inputDone = false;
+    bool inputFailed = false;
+};
+
+void enqueue(SharedData& data, const std::string& event)
+{
+    pthread_mutex_lock(&data.mutex);
+    if (data.events.size() >= 1000)
+    {
+        pthread_mutex_unlock(&data.mutex);
+        std::cerr << "Event queue full; event skipped.\n";
+        return;
+    }
+    data.events.push(event);
+    pthread_mutex_unlock(&data.mutex);
+    sem_post(&data.jobs);
+}
+
+void finishInput(SharedData& data, bool failed)
+{
+    pthread_mutex_lock(&data.mutex);
+    data.inputDone = true;
+    data.inputFailed = failed;
+    pthread_mutex_unlock(&data.mutex);
+    // Wake evaluator once so it can exit even with no queued jobs.
+    sem_post(&data.jobs);
+}
 
 void* inputThread(void* arg)
 {
-    auto& data = *static_cast<ThreadData*>(arg);
+    auto& data = *static_cast<SharedData*>(arg);
+    int fd = open("sensor_to_rule", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd == -1)
+    {
+        perror("open sensor FIFO");
+        finishInput(data, true);
+        return nullptr;
+    }
+
     std::cout << "Input thread: Waiting for sensor data..." << std::endl;
-    data.valid = readSensor(data.event);
+    std::string event;
+    bool tooLong = false;
+    bool failed = false;
+    while (!stopRequested)
+    {
+        pollfd input{fd, POLLIN, 0};
+        int ready = poll(&input, 1, 100);
+        if (ready == 0 || (ready < 0 && errno == EINTR))
+            continue;
+        if (ready < 0 || (input.revents & (POLLERR | POLLNVAL)))
+        {
+            failed = true;
+            break;
+        }
+
+        char buffer[256];
+        ssize_t count = read(fd, buffer, sizeof(buffer));
+        if (count == 0)
+        {
+            // A writer disconnected. Keep listening for new writers.
+            event.clear();
+            tooLong = false;
+            usleep(50000);
+            continue;
+        }
+        if (count < 0)
+        {
+            if (errno == EAGAIN || errno == EINTR)
+                continue;
+            failed = true;
+            break;
+        }
+        for (ssize_t i = 0; i < count && !stopRequested; ++i)
+        {
+            char ch = buffer[i];
+            if (ch == '\n')
+            {
+                if (!tooLong && !event.empty())
+                    enqueue(data, event);
+                else
+                    std::cerr << "Invalid sensor event skipped.\n";
+                event.clear();
+                tooLong = false;
+            }
+            else if (!tooLong)
+            {
+                if (event.size() == 500)
+                    tooLong = true;
+                else
+                    event += ch;
+            }
+        }
+    }
+    close(fd);
+    finishInput(data, failed);
     return nullptr;
 }
 
 void* evaluatorThread(void* arg)
 {
-    auto& data = *static_cast<ThreadData*>(arg);
-    if (pthread_join(data.input, nullptr) != 0)
-        return nullptr;
-    if (data.valid && !stopRequested)
+    auto& data = *static_cast<SharedData*>(arg);
+    while (!stopRequested)
     {
-        std::cout << "Evaluator thread: Evaluating rule..." << std::endl;
-        data.result = runWorker(data.event);
+        // Sleep until there is a job or the input thread finishes.
+        if (sem_wait(&data.jobs) == -1)
+        {
+            if (errno == EINTR)
+                continue;
+            perror("sem_wait");
+            stopRequested = true;
+            break;
+        }
+        if (stopRequested)
+            break;
+
+        pthread_mutex_lock(&data.mutex);
+        if (data.events.empty())
+        {
+            bool done = data.inputDone;
+            pthread_mutex_unlock(&data.mutex);
+            if (done)
+                break;
+            continue;
+        }
+        std::string event = data.events.front();
+        data.events.pop();
+        // Copy rules while locked, then release before running the child.
+        auto rules = data.rules;
+        pthread_mutex_unlock(&data.mutex);
+
+        int result = 0;
+        for (const Rule& rule : rules)
+        {
+            if (stopRequested)
+                break;
+            if (rule.enabled)
+            {
+                std::cout << "Evaluator thread: Evaluating rule..." << std::endl;
+                int status = runWorker(event, rule.type.c_str(),
+                                       rule.threshold.c_str(), rule.command.c_str());
+                if (status != 0)
+                    result = status;
+            }
+        }
+        if (stopRequested)
+            break;
+
+        pthread_mutex_lock(&data.mutex);
+        ++data.processed;
+        if (result != 0)
+            ++data.failed;
+        data.lastResult = result;
+        int processed = data.processed;
+        int failed = data.failed;
+        pthread_mutex_unlock(&data.mutex);
+        std::cout << "Events processed: " << processed
+                  << " | Failed: " << failed << std::endl;
     }
     return nullptr;
 }
@@ -162,35 +281,49 @@ int main()
     fs::current_path(fs::read_symlink("/proc/self/exe").parent_path());
     if (!createFIFO("sensor_to_rule") || !createFIFO("rule_to_device"))
         return 1;
-    ThreadData data;
-    pthread_t evaluator;
+
+    SharedData data;
+    if (sem_init(&data.jobs, 0, 0) == -1)
+    {
+        perror("sem_init");
+        pthread_mutex_destroy(&data.mutex);
+        return 1;
+    }
+    pthread_t input, evaluator;
     pthread_attr_t attr;
-    if (pthread_attr_init(&attr) != 0)
-        return 1;
-    const size_t stackSize = 1024 * 1024;
-    std::cout << "Evaluator stack size: " << stackSize << " bytes" << std::endl;
-    if (pthread_attr_setstacksize(&attr, stackSize) != 0 ||
-        pthread_create(&data.input, nullptr, inputThread, &data) != 0)
+    bool inputStarted = false;
+    bool evaluatorStarted = false;
+    if (pthread_attr_init(&attr) == 0)
     {
+        const size_t stackSize = 1024 * 1024;
+        if (pthread_attr_setstacksize(&attr, stackSize) == 0)
+        {
+            std::cout << "Evaluator stack size: " << stackSize << " bytes" << std::endl;
+            inputStarted = pthread_create(&input, nullptr, inputThread, &data) == 0;
+            if (inputStarted)
+                evaluatorStarted = pthread_create(&evaluator, &attr, evaluatorThread, &data) == 0;
+        }
         pthread_attr_destroy(&attr);
-        return 1;
     }
-    int error = pthread_create(&evaluator, &attr, evaluatorThread, &data);
-    pthread_attr_destroy(&attr);
-    if (error != 0)
-    {
+    if (!evaluatorStarted)
         stopRequested = true;
-        pthread_join(data.input, nullptr);
+    if (inputStarted)
+        pthread_join(input, nullptr);
+    if (evaluatorStarted)
+        pthread_join(evaluator, nullptr);
+    sem_destroy(&data.jobs);
+    pthread_mutex_destroy(&data.mutex);
+
+    if (!evaluatorStarted || data.inputFailed)
+    {
+        std::cerr << "Rule Engine startup or input failed.\n";
         return 1;
     }
-    if (pthread_join(evaluator, nullptr) != 0)
-        return 1;
     if (stopRequested)
     {
         std::cout << "Rule Engine stopped safely.\n";
         return 130;
     }
-    if (!data.valid)
-        std::cerr << "Invalid or missing sensor data.\n";
-    return data.result;
+    return 0;
 }
+
