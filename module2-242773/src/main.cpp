@@ -2,8 +2,16 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <signal.h>
 #include <cstdlib>
 #include <cerrno>
+
+volatile sig_atomic_t stopFlag = 0;
+
+void handleSignal(int signal)
+{
+    stopFlag = 1;
+}
 
 int main(int argc, char* argv[])
 {
@@ -13,10 +21,9 @@ int main(int argc, char* argv[])
     const char* fifoPath =
         (argc > 2) ? argv[2] : "./sensor_to_rule";
 
-    std::cout << "Sensor Network Parent Started"
-              << std::endl;
+    signal(SIGINT, handleSignal);
+    signal(SIGTERM, handleSignal);
 
-    // Create named FIFO
     if (mkfifo(fifoPath, 0666) == -1)
     {
         if (errno != EEXIST)
@@ -27,17 +34,17 @@ int main(int argc, char* argv[])
 
         struct stat info;
 
-        if (lstat(fifoPath, &info) == -1 || !S_ISFIFO(info.st_mode))
+        if (lstat(fifoPath, &info) == -1 ||
+            !S_ISFIFO(info.st_mode))
         {
-            std::cerr << "Existing path is not a FIFO!"
-                      << std::endl;
+            std::cerr << "Invalid FIFO path!" << std::endl;
             return 1;
         }
     }
 
-    std::cout << "FIFO ready: " << fifoPath << std::endl;
+    std::cout << "Sensor Network Parent Started"
+              << std::endl;
 
-    // Create child process
     pid_t pid = fork();
 
     if (pid < 0)
@@ -48,40 +55,47 @@ int main(int argc, char* argv[])
 
     if (pid == 0)
     {
-        std::cout << "SensorWorker child created. PID: "
-                  << getpid() << std::endl;
-
-        execl(workerPath, workerPath, fifoPath, (char*)nullptr);
+        execl(workerPath, workerPath,
+              fifoPath, (char*)nullptr);
 
         perror("Exec failed");
         _exit(127);
     }
-    else
+
+    std::cout << "SensorWorker PID: "
+              << pid << std::endl;
+
+    int status;
+    pid_t result;
+
+    do
     {
-        std::cout << "Parent PID: " << getpid() << std::endl;
-        std::cout << "Child PID: " << pid << std::endl;
+        result = waitpid(pid, &status, 0);
 
-        int status;
-        pid_t result;
-
-        do
+        if (result == -1 && errno == EINTR && stopFlag)
         {
-            result = waitpid(pid, &status, 0);
-        }
-        while (result == -1 && errno == EINTR);
-
-        if (result == -1)
-        {
-            perror("waitpid failed");
-            return 1;
+            kill(pid, SIGTERM);
         }
 
-        if (WIFEXITED(status))
-        {
-            std::cout << "Child exit status: "
-                      << WEXITSTATUS(status) << std::endl;
-        }
+    } while (result == -1 && errno == EINTR);
+
+    if (result == -1)
+    {
+        perror("waitpid failed");
+        return 1;
     }
+
+    std::cout << "\nChild process stopped."
+              << std::endl;
+
+    if (WIFEXITED(status))
+    {
+        std::cout << "Exit status: "
+                  << WEXITSTATUS(status) << std::endl;
+    }
+
+    std::cout << "Parent process shutting down."
+              << std::endl;
 
     return 0;
 }
