@@ -11,3 +11,5 @@ add_executable(RuleWorker ruleworker.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(RuleEngine PRIVATE Threads::Threads)
 add_executable(PageReplacement page_replacement.cpp)
+
+include(M7.cmake)
