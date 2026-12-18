@@ -5,6 +5,14 @@ project(SensorNetwork)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_executable(sensor_parent src/main.cpp)
+find_package(Threads REQUIRED)
 
+add_executable(sensor_parent src/main.cpp)
 add_executable(sensor_worker worker/SensorWorker.cpp)
+
+target_link_libraries(sensor_parent Threads::Threads)
+target_link_libraries(sensor_worker Threads::Threads)
+# M6: Banker's Safety and Deadlock Detection
+add_executable(deadlock_analysis
+    src/deadlock/DeadlockAnalysis.cpp
+)
