@@ -21,6 +21,8 @@ set(PROJECT_SOURCES
     mainwindow.ui
     devicemanager.h
     devicemanager.cpp
+    devicemanagerwidget.h
+    devicemanagerwidget.cpp
     scheduler.h
     scheduler.cpp
 )
