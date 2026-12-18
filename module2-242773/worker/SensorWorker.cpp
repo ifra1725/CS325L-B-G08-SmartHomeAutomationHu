@@ -1,3 +1,4 @@
+
 #include <iostream>
 #include <string>
 #include <fcntl.h>
@@ -6,13 +7,15 @@
 #include <cerrno>
 #include <csignal>
 #include <pthread.h>
+#include <semaphore.h>
 #include <cstring>
 
 volatile sig_atomic_t stopFlag = 0;
 
 pthread_mutex_t bufferMutex = PTHREAD_MUTEX_INITIALIZER;
 
-pthread_cond_t bufferCondition = PTHREAD_COND_INITIALIZER;
+sem_t sampleAvailable;
+sem_t bufferEmpty;
 
 std::string sharedBuffer;
 bool bufferReady = false;
@@ -22,12 +25,31 @@ void handleSignal(int signal)
     stopFlag = 1;
 }
 
+bool waitSemaphore(sem_t* semaphore)
+{
+    while (sem_wait(semaphore) == -1)
+    {
+        if (errno == EINTR && !stopFlag)
+            continue;
+
+        return false;
+    }
+
+    return true;
+}
+
 void* samplingThread(void* arg)
 {
     int sensorCount = 0;
 
     while (!stopFlag)
     {
+        if (!waitSemaphore(&bufferEmpty))
+            break;
+
+        if (stopFlag)
+            break;
+
         std::string type;
         std::string value;
         int id;
@@ -64,9 +86,9 @@ void* samplingThread(void* arg)
         sharedBuffer = message;
         bufferReady = true;
 
-        pthread_cond_signal(&bufferCondition);
-
         pthread_mutex_unlock(&bufferMutex);
+
+        sem_post(&sampleAvailable);
 
         sensorCount++;
         sleep(1);
@@ -81,17 +103,21 @@ void* senderThread(void* arg)
 
     while (true)
     {
+        if (!waitSemaphore(&sampleAvailable))
+            break;
+
         pthread_mutex_lock(&bufferMutex);
 
-        while (!bufferReady && !stopFlag)
-        {
-            pthread_cond_wait(&bufferCondition, &bufferMutex);
-        }
-
-        if (stopFlag && !bufferReady)
+        if (!bufferReady && stopFlag)
         {
             pthread_mutex_unlock(&bufferMutex);
             break;
+        }
+
+        if (!bufferReady)
+        {
+            pthread_mutex_unlock(&bufferMutex);
+            continue;
         }
 
         std::string message = sharedBuffer + "\n";
@@ -99,12 +125,15 @@ void* senderThread(void* arg)
 
         pthread_mutex_unlock(&bufferMutex);
 
+        sem_post(&bufferEmpty);
+
         ssize_t written = write(fd, message.c_str(), message.size());
 
         if (written == -1)
         {
             perror("FIFO write failed");
             stopFlag = 1;
+            sem_post(&bufferEmpty);
             break;
         }
 
@@ -136,15 +165,28 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    if (sem_init(&sampleAvailable, 0, 0) == -1)
+    {
+        perror("sampleAvailable initialization failed");
+        close(fd);
+        return 1;
+    }
+
+    if (sem_init(&bufferEmpty, 0, 1) == -1)
+    {
+        perror("bufferEmpty initialization failed");
+        sem_destroy(&sampleAvailable);
+        close(fd);
+        return 1;
+    }
+
     pthread_attr_t attr;
     pthread_attr_init(&attr);
 
-    // Custom stack size: 2 MB
     size_t customStackSize = 2 * 1024 * 1024;
 
-    int attrResult = pthread_attr_setstacksize(
-        &attr, customStackSize
-    );
+    int attrResult =
+        pthread_attr_setstacksize(&attr, customStackSize);
 
     if (attrResult != 0)
     {
@@ -152,6 +194,8 @@ int main(int argc, char* argv[])
                   << strerror(attrResult) << std::endl;
 
         pthread_attr_destroy(&attr);
+        sem_destroy(&sampleAvailable);
+        sem_destroy(&bufferEmpty);
         close(fd);
         return 1;
     }
@@ -163,9 +207,14 @@ int main(int argc, char* argv[])
         &sampling, &attr, samplingThread, nullptr
     );
 
-    int result2 = pthread_create(
-        &sender, nullptr, senderThread, &fd
-    );
+    int result2 = 0;
+
+    if (result1 == 0)
+    {
+        result2 = pthread_create(
+            &sender, nullptr, senderThread, &fd
+        );
+    }
 
     pthread_attr_destroy(&attr);
 
@@ -173,33 +222,43 @@ int main(int argc, char* argv[])
     {
         std::cerr << "Thread creation failed!" << std::endl;
         stopFlag = 1;
-        pthread_cond_broadcast(&bufferCondition);
 
         if (result1 == 0)
+        {
+            sem_post(&bufferEmpty);
             pthread_join(sampling, nullptr);
+        }
 
         if (result2 == 0)
+        {
+            sem_post(&sampleAvailable);
             pthread_join(sender, nullptr);
+        }
 
+        sem_destroy(&sampleAvailable);
+        sem_destroy(&bufferEmpty);
         close(fd);
         return 1;
     }
 
-    std::cout << "Sampling and Sender threads started."
+    std::cout << "M5: Sampling and Sender threads started."
+              << std::endl;
+
+    std::cout << "Semaphore and Mutex synchronization active."
               << std::endl;
 
     pthread_join(sampling, nullptr);
 
-    pthread_mutex_lock(&bufferMutex);
-    pthread_cond_broadcast(&bufferCondition);
-    pthread_mutex_unlock(&bufferMutex);
+    sem_post(&sampleAvailable);
 
     pthread_join(sender, nullptr);
 
     close(fd);
 
     pthread_mutex_destroy(&bufferMutex);
-    pthread_cond_destroy(&bufferCondition);
+
+    sem_destroy(&sampleAvailable);
+    sem_destroy(&bufferEmpty);
 
     std::cout << "Both threads stopped safely." << std::endl;
 
