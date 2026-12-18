@@ -1,10 +1,9 @@
 #include "mainwindow.h"
-#include "ui_mainwindow.h"
+#include "./ui_mainwindow.h"
 
 #include <QFrame>
 #include <QLabel>
 #include <QVBoxLayout>
-#include "sensornetworkwidget.h"
 
 static QWidget* createModulePlaceholderTab(const QString &title,
                                            const QString &owner,
@@ -84,8 +83,14 @@ MainWindow::MainWindow(QWidget *parent)
     deviceManagerWidget = new DeviceManagerWidget(this);
     ui->mainTabWidget->addTab(deviceManagerWidget, "Device Manager");
 
-    sensorNetworkWidget = new SensorNetworkWidget(this);
-    ui->mainTabWidget->addTab(sensorNetworkWidget, "Sensor Network");
+    ui->mainTabWidget->addTab(
+        createModulePlaceholderTab(
+            "Sensor Network Module",
+            "Owner: Kashmala Arshad (242773) — module2-242773",
+            "Integration-ready tab slot. Will host live Temperature, Motion, and Light Intensity controls "
+            "and write sensor events to the named FIFO 'sensor_to_rule' (sensor_id,type,value,timestamp).",
+            this),
+        "Sensor Network");
 
     ui->mainTabWidget->addTab(
         createModulePlaceholderTab(

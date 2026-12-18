@@ -5,7 +5,6 @@
 #include <QCloseEvent>
 #include <QTimer>
 #include "devicemanagerwidget.h"
-#include "sensornetworkwidget.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -27,7 +26,6 @@ protected:
 private:
     Ui::MainWindow *ui;
     DeviceManagerWidget *deviceManagerWidget = nullptr;
-    SensorNetworkWidget *sensorNetworkWidget = nullptr;
     QTimer *shutdownTimer = nullptr;
 };
 
