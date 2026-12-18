@@ -1,0 +1,208 @@
+From 4cf5364a998d909bee42240c40dd6417424c6f20 Mon Sep 17 00:00:00 2001
+From: "Ifra Abdullah Khan (242719)" <ifraabdullah72@gmail.com>
+Date: Sat, 19 Dec 2026 02:11:03 +0500
+Subject: [PATCH] xv6: add getdevcount syscall, lifecycle tracking, and devtest
+
+---
+ xv6/kernel/defs.h    |  1 +
+ xv6/kernel/proc.c    | 23 ++++++++++++++++++++++
+ xv6/kernel/syscall.c |  6 ++++--
+ xv6/kernel/syscall.h |  5 +++--
+ xv6/kernel/sysproc.c |  6 ++++++
+ xv6/user/devtest.c   | 47 ++++++++++++++++++++++++++++++++++++++++++++
+ xv6/user/user.h      |  1 +
+ xv6/user/usys.pl     |  1 +
+ 8 files changed, 86 insertions(+), 4 deletions(-)
+ create mode 100644 xv6/user/devtest.c
+
+diff --git a/xv6/kernel/defs.h b/xv6/kernel/defs.h
+index 0ae6896..b027896 100644
+--- a/xv6/kernel/defs.h
++++ b/xv6/kernel/defs.h
+@@ -103,6 +103,7 @@ void            yield(void);
+ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
+ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
+ void            procdump(void);
++int             kgetdevcount(void);
+ 
+ // swtch.S
+ void            swtch(struct context*, struct context*);
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 31f23a3..c4721d6 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -15,6 +15,10 @@ struct proc *initproc;
+ int nextpid = 1;
+ struct spinlock pid_lock;
+ 
++// Device-task lifecycle counter exposed via getdevcount()
++int dev_task_count = 0;
++struct spinlock devcount_lock;
++
+ extern void forkret(void);
+ static void freeproc(struct proc *p);
+ 
+@@ -51,6 +55,7 @@ procinit(void)
+ 
+   initlock(&pid_lock, "nextpid");
+   initlock(&wait_lock, "wait_lock");
++  initlock(&devcount_lock, "devcount");
+   for (p = proc; p < &proc[NPROC]; p++) {
+     initlock(&p->lock, "proc");
+     p->state = UNUSED;
+@@ -301,9 +306,27 @@ kfork(void)
+   np->state = RUNNABLE;
+   release(&np->lock);
+ 
++  // Update kernel device-task lifecycle counter safely after releasing process locks
++  acquire(&devcount_lock);
++  dev_task_count++;
++  int recorded_count = dev_task_count;
++  release(&devcount_lock);
++  printk("lifecycle[devmgr]: parent %d created child %d (devcount=%d)\n",
++         p->pid, pid, recorded_count);
++
+   return pid;
+ }
+ 
++int
++kgetdevcount(void)
++{
++  int count;
++  acquire(&devcount_lock);
++  count = dev_task_count;
++  release(&devcount_lock);
++  return count;
++}
++
+ // Pass p's abandoned children to init.
+ // Caller must hold wait_lock.
+ void
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index 1800f20..1ddb68c 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -103,6 +103,7 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
++extern uint64 sys_getdevcount(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -128,8 +129,9 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_unlink]  = sys_unlink,
+   [SYS_link]    = sys_link,
+   [SYS_mkdir]   = sys_mkdir,
+-  [SYS_close]   = sys_close,
+-  [SYS_sync]    = sys_sync,
++  [SYS_close]       = sys_close,
++  [SYS_sync]        = sys_sync,
++  [SYS_getdevcount] = sys_getdevcount,
+   // clang-format on
+ };
+ 
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index 5a4a39f..90743f3 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -19,5 +19,6 @@
+ #define SYS_unlink 18
+ #define SYS_link   19
+ #define SYS_mkdir  20
+-#define SYS_close  21
+-#define SYS_sync   22
++#define SYS_close       21
++#define SYS_sync        22
++#define SYS_getdevcount 23
+diff --git a/xv6/kernel/sysproc.c b/xv6/kernel/sysproc.c
+index cd25557..55d3025 100644
+--- a/xv6/kernel/sysproc.c
++++ b/xv6/kernel/sysproc.c
+@@ -110,3 +110,9 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++uint64
++sys_getdevcount(void)
++{
++  return kgetdevcount();
++}
+diff --git a/xv6/user/devtest.c b/xv6/user/devtest.c
+new file mode 100644
+index 0000000..92a3dcd
+--- /dev/null
++++ b/xv6/user/devtest.c
+@@ -0,0 +1,47 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++int
++main(int argc, char *argv[])
++{
++  (void)argc;
++  (void)argv;
++
++  const char *tasks[3] = {
++    "Living Room Light -> ON",
++    "Smart Fan -> ON",
++    "Air Conditioner -> ON"
++  };
++
++  int before = getdevcount();
++  printf("devtest: initial kernel device-task count = %d\n", before);
++
++  for (int i = 0; i < 3; i++) {
++    int pid = fork();
++    if (pid < 0) {
++      printf("devtest: fork failed at task %d\n", i);
++      exit(1);
++    }
++    if (pid == 0) {
++      printf("devtest: child PID %d executing device task [%s]\n", getpid(), tasks[i]);
++      exit(0);
++    }
++  }
++
++  for (int i = 0; i < 3; i++) {
++    wait(0);
++  }
++
++  int after = getdevcount();
++  printf("devtest: updated kernel device-task count = %d (delta = +%d)\n",
++         after, after - before);
++
++  if (after >= before + 3) {
++    printf("devtest: PASS\n");
++  } else {
++    printf("devtest: FAIL\n");
++  }
++
++  exit(0);
++}
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index 29aad59..f31ad41 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -25,6 +25,7 @@ char *sys_sbrk(int, int);
+ int pause(int);
+ int uptime(void);
+ int sync(void);
++int getdevcount(void);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 4d054e8..76f23b9 100644
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -43,3 +43,4 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++entry("getdevcount");
+-- 
+2.53.0
+
