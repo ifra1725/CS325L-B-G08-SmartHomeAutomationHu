@@ -10,3 +10,4 @@ add_executable(RuleWorker ruleworker.cpp)
 # M4: POSIX threads
 find_package(Threads REQUIRED)
 target_link_libraries(RuleEngine PRIVATE Threads::Threads)
+add_executable(PageReplacement page_replacement.cpp)
