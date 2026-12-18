@@ -20,6 +20,9 @@ sem_t bufferEmpty;
 std::string sharedBuffer;
 bool bufferReady = false;
 
+std::string guiFifoPath;
+int guiFd = -1;
+
 void handleSignal(int signal)
 {
     stopFlag = 1;
@@ -125,19 +128,43 @@ void* senderThread(void* arg)
 
         pthread_mutex_unlock(&bufferMutex);
 
-        sem_post(&bufferEmpty);
-
         ssize_t written = write(fd, message.c_str(), message.size());
 
-        if (written == -1)
+        if (written == -1 || written != (ssize_t)message.size())
         {
-            perror("FIFO write failed");
+            perror("Rule Engine FIFO write failed");
             stopFlag = 1;
             sem_post(&bufferEmpty);
             break;
         }
 
-        std::cout << "Sent: " << message;
+        std::cout << "Sent to Rule Engine: " << message;
+
+        if (!guiFifoPath.empty())
+        {
+            if (guiFd == -1)
+            {
+                guiFd = open(
+                    guiFifoPath.c_str(),
+                    O_WRONLY | O_NONBLOCK
+                );
+            }
+
+            if (guiFd != -1)
+            {
+                ssize_t guiWritten =
+                    write(guiFd, message.c_str(), message.size());
+
+                if (guiWritten == -1 ||
+                    guiWritten != (ssize_t)message.size())
+                {
+                    close(guiFd);
+                    guiFd = -1;
+                }
+            }
+        }
+
+        sem_post(&bufferEmpty);
     }
 
     return nullptr;
@@ -156,6 +183,11 @@ int main(int argc, char* argv[])
     signal(SIGPIPE, SIG_IGN);
 
     std::string fifoPath = argv[1];
+
+    if (argc >= 3)
+    {
+        guiFifoPath = argv[2];
+    }
 
     int fd = open(fifoPath.c_str(), O_WRONLY);
 
@@ -238,6 +270,13 @@ int main(int argc, char* argv[])
         sem_destroy(&sampleAvailable);
         sem_destroy(&bufferEmpty);
         close(fd);
+
+        if (guiFd != -1)
+        {
+            close(guiFd);
+            guiFd = -1;
+        }
+
         return 1;
     }
 
@@ -254,6 +293,12 @@ int main(int argc, char* argv[])
     pthread_join(sender, nullptr);
 
     close(fd);
+
+    if (guiFd != -1)
+    {
+        close(guiFd);
+        guiFd = -1;
+    }
 
     pthread_mutex_destroy(&bufferMutex);
 

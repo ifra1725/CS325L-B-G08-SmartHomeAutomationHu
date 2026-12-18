@@ -13,6 +13,28 @@ void handleSignal(int signal)
     stopFlag = 1;
 }
 
+bool ensureFifo(const char* path)
+{
+    if (mkfifo(path, 0666) == 0)
+        return true;
+
+    if (errno != EEXIST)
+    {
+        perror("FIFO creation failed");
+        return false;
+    }
+
+    struct stat info;
+
+    if (lstat(path, &info) == -1 || !S_ISFIFO(info.st_mode))
+    {
+        std::cerr << "Invalid FIFO path: " << path << std::endl;
+        return false;
+    }
+
+    return true;
+}
+
 int main(int argc, char* argv[])
 {
     const char* workerPath =
@@ -21,26 +43,17 @@ int main(int argc, char* argv[])
     const char* fifoPath =
         (argc > 2) ? argv[2] : "./sensor_to_rule";
 
+    const char* guiFifoPath =
+        (argc > 3) ? argv[3] : "./sensor_to_gui";
+
     signal(SIGINT, handleSignal);
     signal(SIGTERM, handleSignal);
 
-    if (mkfifo(fifoPath, 0666) == -1)
-    {
-        if (errno != EEXIST)
-        {
-            perror("FIFO creation failed");
-            return 1;
-        }
+    if (!ensureFifo(fifoPath))
+        return 1;
 
-        struct stat info;
-
-        if (lstat(fifoPath, &info) == -1 ||
-            !S_ISFIFO(info.st_mode))
-        {
-            std::cerr << "Invalid FIFO path!" << std::endl;
-            return 1;
-        }
-    }
+    if (!ensureFifo(guiFifoPath))
+        return 1;
 
     std::cout << "Sensor Network Parent Started"
               << std::endl;
@@ -56,7 +69,7 @@ int main(int argc, char* argv[])
     if (pid == 0)
     {
         execl(workerPath, workerPath,
-              fifoPath, (char*)nullptr);
+              fifoPath, guiFifoPath, (char*)nullptr);
 
         perror("Exec failed");
         _exit(127);

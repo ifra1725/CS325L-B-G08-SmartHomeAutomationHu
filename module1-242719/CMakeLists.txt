@@ -4,6 +4,7 @@ cmake_minimum_required(VERSION 3.16)
 project(SmartHomeGUI VERSION 0.1 LANGUAGES CXX)
 
 set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTOUIC_SEARCH_PATHS ${CMAKE_CURRENT_SOURCE_DIR})
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -23,6 +24,8 @@ set(PROJECT_SOURCES
     devicemanager.cpp
     devicemanagerwidget.h
     devicemanagerwidget.cpp
+    sensornetworkwidget.h
+    sensornetworkwidget.cpp
     scheduler.h
     scheduler.cpp
 )
@@ -53,6 +56,7 @@ else()
 endif()
 
 target_link_libraries(SmartHomeGUI PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Threads::Threads)
+set_property(TARGET SmartHomeGUI PROPERTY AUTOUIC ON)
 
 if(${QT_VERSION} VERSION_LESS 6.1.0)
     set(BUNDLE_ID_OPTION MACOSX_BUNDLE_GUI_IDENTIFIER com.example.SmartHomeGUI)
