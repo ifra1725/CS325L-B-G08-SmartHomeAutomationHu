@@ -15,6 +15,10 @@ struct proc *initproc;
 int nextpid = 1;
 struct spinlock pid_lock;
 
+// Device-task lifecycle counter exposed via getdevcount()
+int dev_task_count = 0;
+struct spinlock devcount_lock;
+
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
@@ -51,6 +55,7 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&devcount_lock, "devcount");
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -301,7 +306,25 @@ kfork(void)
   np->state = RUNNABLE;
   release(&np->lock);
 
+  // Update kernel device-task lifecycle counter safely after releasing process locks
+  acquire(&devcount_lock);
+  dev_task_count++;
+  int recorded_count = dev_task_count;
+  release(&devcount_lock);
+  printk("lifecycle[devmgr]: parent %d created child %d (devcount=%d)\n",
+         p->pid, pid, recorded_count);
+
   return pid;
+}
+
+int
+kgetdevcount(void)
+{
+  int count;
+  acquire(&devcount_lock);
+  count = dev_task_count;
+  release(&devcount_lock);
+  return count;
 }
 
 // Pass p's abandoned children to init.
