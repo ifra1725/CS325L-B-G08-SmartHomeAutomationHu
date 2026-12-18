@@ -1,0 +1,10 @@
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
+add_library(RulePanel STATIC ruleenginewidget.cpp ruleenginewidget.h)
+target_include_directories(RulePanel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(RulePanel PUBLIC Qt${QT_VERSION_MAJOR}::Widgets)
+add_dependencies(RulePanel RuleEngine RuleWorker)
+add_custom_command(TARGET RuleEngine POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/m6_results.csv" "$<TARGET_FILE_DIR:RuleEngine>/m6_results.csv")
+add_executable(RuleGUI gui_main.cpp)
+target_link_libraries(RuleGUI PRIVATE RulePanel)
