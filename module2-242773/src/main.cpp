@@ -1,6 +1,7 @@
 #include <iostream>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <cstdlib>
 #include <cerrno>
 
@@ -9,9 +10,34 @@ int main(int argc, char* argv[])
     const char* workerPath =
         (argc > 1) ? argv[1] : "./sensor_worker";
 
-    std::cout << "Sensor Network Parent Process Started"
+    const char* fifoPath =
+        (argc > 2) ? argv[2] : "./sensor_to_rule";
+
+    std::cout << "Sensor Network Parent Started"
               << std::endl;
 
+    // Create named FIFO
+    if (mkfifo(fifoPath, 0666) == -1)
+    {
+        if (errno != EEXIST)
+        {
+            perror("FIFO creation failed");
+            return 1;
+        }
+
+        struct stat info;
+
+        if (lstat(fifoPath, &info) == -1 || !S_ISFIFO(info.st_mode))
+        {
+            std::cerr << "Existing path is not a FIFO!"
+                      << std::endl;
+            return 1;
+        }
+    }
+
+    std::cout << "FIFO ready: " << fifoPath << std::endl;
+
+    // Create child process
     pid_t pid = fork();
 
     if (pid < 0)
@@ -22,18 +48,16 @@ int main(int argc, char* argv[])
 
     if (pid == 0)
     {
-        // Child process
-        std::cout << "Child process created. PID: "
+        std::cout << "SensorWorker child created. PID: "
                   << getpid() << std::endl;
 
-        execl(workerPath, workerPath, (char*)nullptr);
+        execl(workerPath, workerPath, fifoPath, (char*)nullptr);
 
         perror("Exec failed");
         _exit(127);
     }
     else
     {
-        // Parent process
         std::cout << "Parent PID: " << getpid() << std::endl;
         std::cout << "Child PID: " << pid << std::endl;
 
@@ -54,16 +78,10 @@ int main(int argc, char* argv[])
 
         if (WIFEXITED(status))
         {
-            std::cout << "Child exited with status: "
+            std::cout << "Child exit status: "
                       << WEXITSTATUS(status) << std::endl;
-        }
-        else
-        {
-            std::cout << "Child did not exit normally."
-                      << std::endl;
         }
     }
 
     return 0;
 }
-
