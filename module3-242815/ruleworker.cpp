@@ -51,7 +51,7 @@ int main(int argc, char* argv[])
     }
 
     std::cout << "Received: " << event << std::endl;
-    if (type == ruleType && (type == "light" ? reading < threshold : reading > threshold))
+    if (type == ruleType && reading < threshold)
     {
         int fd = open("rule_to_device", O_WRONLY | O_NONBLOCK);
         if (fd == -1)
