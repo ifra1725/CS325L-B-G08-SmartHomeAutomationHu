@@ -13,6 +13,8 @@
 #include <poll.h>
 #include <semaphore.h>
 #include <queue>
+#include <fstream>
+#include <sstream>
 #include <vector>
 
 std::atomic<bool> stopRequested{false};
@@ -234,7 +236,19 @@ void* evaluatorThread(void* arg)
         }
         std::string event = data.events.front();
         data.events.pop();
-        // Copy rules while locked, then release before running the child.
+        pthread_mutex_unlock(&data.mutex);
+        std::cout << "Sensor: " << event << std::endl;
+        // The widget replaces this file atomically; read one snapshot per event.
+        std::ifstream config("rule-settings.txt");
+        std::vector<Rule> updated;
+        std::string type, limit, command;
+        int enabled;
+        while (config >> enabled >> type >> limit && std::getline(config >> std::ws, command))
+            updated.push_back({type, limit, command, enabled != 0});
+
+        pthread_mutex_lock(&data.mutex);
+        if (!updated.empty())
+            data.rules = updated;
         auto rules = data.rules;
         pthread_mutex_unlock(&data.mutex);
 
@@ -243,7 +257,7 @@ void* evaluatorThread(void* arg)
         {
             if (stopRequested)
                 break;
-            if (rule.enabled)
+            if (rule.enabled && event.find("," + rule.type + ",") != std::string::npos)
             {
                 std::cout << "Evaluator thread: Evaluating rule..." << std::endl;
                 int status = runWorker(event, rule.type.c_str(),
@@ -326,4 +340,3 @@ int main()
     }
     return 0;
 }
-
