@@ -1,0 +1,3 @@
+Algorithm,Status,Execution_Time_us,Safe_Sequence,Blocked_Processes
+Banker's Safety,SAFE,4,P1 P3 P4 P0 P2,None
+Deadlock Detection,DEADLOCK DETECTED,2,None,P0 P1 P2 P3 P4
