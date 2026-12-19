@@ -267,9 +267,17 @@ MainWindow::MainWindow(QWidget *parent)
     auto *sensorPageLayout = new QVBoxLayout(sensorPage);
     sensorPageLayout->setContentsMargins(0, 0, 0, 0);
 
-    const QString projectRoot = QDir(binDir).filePath("../../");
-    const QString bankerCsv = QDir::cleanPath(
-        projectRoot + "/graphs/bankers_deadlock_results.csv");
+    QString bankerCsv = QDir::cleanPath(
+        QDir(binDir).filePath("../../../graphs/bankers_deadlock_results.csv"));
+    if (!QFile::exists(bankerCsv)) {
+        const QString altFromTwoUp = QDir::cleanPath(
+            QDir(binDir).filePath("../../graphs/bankers_deadlock_results.csv"));
+        if (QFile::exists(altFromTwoUp)) {
+            bankerCsv = altFromTwoUp;
+        } else if (QFile::exists("graphs/bankers_deadlock_results.csv")) {
+            bankerCsv = QDir::cleanPath("graphs/bankers_deadlock_results.csv");
+        }
+    }
 
     auto *sensorScroll = new QScrollArea(sensorPage);
     sensorScroll->setWidgetResizable(true);
