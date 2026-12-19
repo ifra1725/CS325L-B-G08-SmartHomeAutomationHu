@@ -105,6 +105,7 @@ extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
 extern uint64 sys_getdevcount(void);
 extern uint64 sys_getsensorticks(void);
+extern uint64 sys_getrulecount(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -134,6 +135,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_sync]        = sys_sync,
   [SYS_getdevcount] = sys_getdevcount,
   [SYS_getsensorticks] = sys_getsensorticks,
+  [SYS_getrulecount] = sys_getrulecount,
   // clang-format on
 };
 

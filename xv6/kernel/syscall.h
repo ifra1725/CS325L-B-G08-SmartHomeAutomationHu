@@ -23,3 +23,4 @@
 #define SYS_sync        22
 #define SYS_getdevcount 23
 #define SYS_getsensorticks 24
+#define SYS_getrulecount 25

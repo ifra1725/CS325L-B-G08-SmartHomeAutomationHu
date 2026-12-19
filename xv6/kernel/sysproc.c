@@ -126,3 +126,9 @@ sys_getsensorticks(void)
   release(&tickslock);
   return x;
 }
+
+uint64
+sys_getrulecount(void)
+{
+  return kgetrulecount();
+}

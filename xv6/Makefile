@@ -154,6 +154,8 @@ UPROGS=\
 	$U/_sensortest\
 	$U/_sync\
 
+UPROGS += $U/_ruleworker $U/_ruletest
+
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
 
