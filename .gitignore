@@ -15,3 +15,8 @@ fs.img
 xv6.img
 moc_*
 ui_*
+
+# Local build directories
+build-emergency/
+build-member1/
+build-solo/
