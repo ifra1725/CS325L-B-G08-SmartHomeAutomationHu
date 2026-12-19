@@ -72,8 +72,8 @@ int main(int argc, char *argv[])
                 std::cout << "[EmergencyResponder:Sensor] "
                           << "SensorWorker handles emergency sampling.\n";
             } else if (role == "Rule") {
-                writeLineToFifo(binDir + "/rule_to_device",
-                                "1,Living Room Light,ON,1\n2,Bedroom Light,ON,1\n");
+                std::cout << "[EmergencyResponder:Rule] "
+                          << "RuleEngine handles simulated light rules.\n";
             } else if (role == "Device") {
                 writeLineToFifo(binDir + "/rule_to_device",
                                 "3,Smart Fan,ON,1\n5,Smart Door Lock,ON,1\n");
