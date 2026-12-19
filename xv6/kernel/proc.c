@@ -293,6 +293,8 @@ kfork(void)
   np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
+  int is_dev_task = (strncmp(np->name, "devtest", sizeof(np->name)) == 0 ||
+                     strncmp(np->name, "devworker", sizeof(np->name)) == 0);
 
   pid = np->pid;
 
@@ -306,13 +308,15 @@ kfork(void)
   np->state = RUNNABLE;
   release(&np->lock);
 
-  // Update kernel device-task lifecycle counter safely after releasing process locks
-  acquire(&devcount_lock);
-  dev_task_count++;
-  int recorded_count = dev_task_count;
-  release(&devcount_lock);
-  printk("lifecycle[devmgr]: parent %d created child %d (devcount=%d)\n",
-         p->pid, pid, recorded_count);
+  // Update kernel device-task lifecycle counter only for Device Manager tasks
+  if (is_dev_task) {
+    acquire(&devcount_lock);
+    dev_task_count++;
+    int recorded_count = dev_task_count;
+    release(&devcount_lock);
+    printk("lifecycle[devmgr]: parent %d created device task %d (devcount=%d)\n",
+           p->pid, pid, recorded_count);
+  }
 
   return pid;
 }

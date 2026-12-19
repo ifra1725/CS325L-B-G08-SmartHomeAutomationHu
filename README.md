@@ -63,6 +63,18 @@ python3 graphs/plot_device_scheduling.py
 ```
 Outputs `graphs/device_scheduling_results.csv` and `graphs/device_scheduling_comparison.png`.
 
+**Module 2 — Banker's Safety & Deadlock Detection:**
+```bash
+./build/Desktop-Debug/bin/deadlock_analysis
+```
+Comparison data and chart are saved in `graphs/bankers_deadlock_results.csv` and `graphs/bankers_deadlock_comparison.svg`.
+
+**Module 3 — Page Replacement (FIFO vs LRU):**
+```bash
+./build/Desktop-Debug/bin/PageReplacement
+```
+Generates `m6_results.csv` and `m6_graph.svg` in the working directory; saved results are in `graphs/page_replacement_results.csv` and `graphs/page_replacement_comparison.svg`.
+
 **Extra Feature — Emergency Mode (Enabled vs Disabled):**
 ```bash
 ./build/Desktop-Debug/bin/EmergencyBenchmark
