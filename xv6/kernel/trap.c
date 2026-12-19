@@ -8,6 +8,7 @@
 
 struct spinlock tickslock;
 uint ticks;
+uint sensor_ticks = 0;
 
 extern char trampoline[], uservec[];
 
@@ -169,6 +170,7 @@ clockintr()
   if (cpuid() == 0) {
     acquire(&tickslock);
     ticks++;
+    sensor_ticks++;
     wakeup(&ticks);
     release(&tickslock);
   }

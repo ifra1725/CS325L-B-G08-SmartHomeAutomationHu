@@ -118,6 +118,16 @@ sys_getdevcount(void)
 }
 
 uint64
+sys_getsensorticks(void)
+{
+  uint x;
+  acquire(&tickslock);
+  x = sensor_ticks;
+  release(&tickslock);
+  return x;
+}
+
+uint64
 sys_getrulecount(void)
 {
   return kgetrulecount();

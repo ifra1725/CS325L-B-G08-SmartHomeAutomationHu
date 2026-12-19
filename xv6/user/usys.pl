@@ -44,5 +44,5 @@ entry("pause");
 entry("uptime");
 entry("sync");
 entry("getdevcount");
-
+entry("getsensorticks");
 entry("getrulecount");

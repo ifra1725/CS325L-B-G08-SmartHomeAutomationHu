@@ -150,9 +150,11 @@ UPROGS=\
 	$U/_logstress\
 	$U/_forphan\
 	$U/_dorphan\
+	$U/_devtest\
+	$U/_sensortest\
 	$U/_sync\
 
-UPROGS += $U/_ruleworker $U/_ruletest $U/_devtest
+UPROGS += $U/_ruleworker $U/_ruletest
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

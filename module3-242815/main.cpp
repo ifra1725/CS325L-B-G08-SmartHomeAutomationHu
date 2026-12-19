@@ -16,6 +16,8 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include <cmath>
+#include "sensortype.h"
 
 std::atomic<bool> stopRequested{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
@@ -106,7 +108,7 @@ struct SharedData
     pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
     sem_t jobs;
     std::queue<std::string> events;
-    std::vector<Rule> rules{{"light", "30", "1,Living Room Light,ON,2", true}};
+    std::vector<Rule> rules{{"LIGHT", "30", "1,Living Room Light,ON,2", true}};
     int processed = 0;
     int failed = 0;
     int lastResult = 0;
@@ -208,6 +210,32 @@ void* inputThread(void* arg)
     return nullptr;
 }
 
+// Return the uppercase type, or an empty string for an invalid event.
+std::string sensorType(const std::string& event)
+{
+    std::istringstream row(event);
+    std::string id, type, value, time;
+    if (!std::getline(row, id, ',') || id.empty() ||
+        !std::getline(row, type, ',') || type.empty() ||
+        !std::getline(row, value, ',') ||
+        !std::getline(row, time) || time.empty() ||
+        time.find(',') != std::string::npos)
+        return {};
+
+    try
+    {
+        size_t used;
+        double reading = std::stod(value, &used);
+        if (used != value.size() || !std::isfinite(reading))
+            return {};
+    }
+    catch (const std::exception&)
+    {
+        return {};
+    }
+    return upperSensorType(type);
+}
+
 void* evaluatorThread(void* arg)
 {
     auto& data = *static_cast<SharedData*>(arg);
@@ -244,7 +272,7 @@ void* evaluatorThread(void* arg)
         std::string type, limit, command;
         int enabled;
         while (config >> enabled >> type >> limit && std::getline(config >> std::ws, command))
-            updated.push_back({type, limit, command, enabled != 0});
+            updated.push_back({upperSensorType(type), limit, command, enabled != 0});
 
         pthread_mutex_lock(&data.mutex);
         if (!updated.empty())
@@ -252,12 +280,15 @@ void* evaluatorThread(void* arg)
         auto rules = data.rules;
         pthread_mutex_unlock(&data.mutex);
 
-        int result = 0;
+        const auto eventType = sensorType(event);
+        int result = eventType.empty() ? 1 : 0;
+        if (eventType.empty())
+            std::cerr << "Invalid sensor event skipped.\n";
         for (const Rule& rule : rules)
         {
             if (stopRequested)
                 break;
-            if (rule.enabled && event.find("," + rule.type + ",") != std::string::npos)
+            if (rule.enabled && eventType == rule.type)
             {
                 std::cout << "Evaluator thread: Evaluating rule..." << std::endl;
                 int status = runWorker(event, rule.type.c_str(),
