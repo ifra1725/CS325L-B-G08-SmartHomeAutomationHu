@@ -68,6 +68,7 @@ public:
     ~DeviceManagerWidget() override;
 
     void performCleanShutdown();
+    void triggerEmergencyAction(bool active);
 
 private:
     DeviceManager deviceManager;

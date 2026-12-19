@@ -956,6 +956,29 @@ void DeviceManagerWidget::setAllDevices(bool turnOn)
                              : "Routine: All 5 devices turned OFF");
 }
 
+void DeviceManagerWidget::triggerEmergencyAction(bool active)
+{
+    if (active) {
+        // Urgent emergency response: warning lights ON, ventilation ON, door unlocked
+        const int urgentIndices[4] = {0, 1, 2, 4};
+        for (int idx : urgentIndices) {
+            std::string deviceName = deviceManager.getDeviceName(idx);
+            QString command = QString("%1,%2,ON,1")
+                                  .arg(idx + 1)
+                                  .arg(QString::fromStdString(deviceName));
+            runDeviceWorker(command);
+            deviceManager.setDeviceStatus(idx, true);
+        }
+        updateActiveDevices();
+        incomingCommandLabel->setText(
+            "EMERGENCY MODE: Warning lights & ventilation ON, Door unlocked (Priority 1).");
+        appendActivityLog("EMERGENCY: Urgent device actions applied (Lights/Fan ON, Door Unlocked)");
+    } else {
+        incomingCommandLabel->setText("Emergency Mode cleared. Returning to normal monitoring.");
+        appendActivityLog("EMERGENCY: Emergency Mode deactivated");
+    }
+}
+
 void DeviceManagerWidget::updateDeviceStatus(int index, bool status)
 {
     std::string deviceName = deviceManager.getDeviceName(index);

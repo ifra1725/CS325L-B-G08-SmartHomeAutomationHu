@@ -14,17 +14,23 @@ find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 find_package(Threads REQUIRED)
 
-set(PROJECT_SOURCES
-    main.cpp
-    mainwindow.cpp
-    mainwindow.h
-    mainwindow.ui
+add_library(DevicePanel STATIC
     devicemanager.h
     devicemanager.cpp
     devicemanagerwidget.h
     devicemanagerwidget.cpp
     scheduler.h
     scheduler.cpp
+)
+
+target_include_directories(DevicePanel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(DevicePanel PUBLIC Qt${QT_VERSION_MAJOR}::Widgets Threads::Threads)
+
+set(PROJECT_SOURCES
+    main.cpp
+    mainwindow.cpp
+    mainwindow.h
+    mainwindow.ui
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -52,7 +58,7 @@ else()
 
 endif()
 
-target_link_libraries(SmartHomeGUI PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Threads::Threads)
+target_link_libraries(SmartHomeGUI PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Threads::Threads DevicePanel)
 
 if(${QT_VERSION} VERSION_LESS 6.1.0)
     set(BUNDLE_ID_OPTION MACOSX_BUNDLE_GUI_IDENTIFIER com.example.SmartHomeGUI)
