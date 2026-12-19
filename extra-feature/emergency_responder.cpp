@@ -67,10 +67,10 @@ int main(int argc, char *argv[])
             g_emergencyTriggered = 0;
 
             if (role == "Sensor") {
-                std::string ts = std::to_string(std::time(nullptr));
-                std::string emergencyEvent = "1,TEMPERATURE,62.0," + ts + "\n";
-                writeLineToFifo(binDir + "/sensor_to_rule", emergencyEvent);
-                writeLineToFifo(binDir + "/sensor_to_gui", emergencyEvent);
+                // The actual Member 2 SensorWorker receives SIGUSR1
+                // in this process group and forwards the emergency reading.
+                std::cout << "[EmergencyResponder:Sensor] "
+                          << "SensorWorker handles emergency sampling.\n";
             } else if (role == "Rule") {
                 writeLineToFifo(binDir + "/rule_to_device",
                                 "1,Living Room Light,ON,1\n2,Bedroom Light,ON,1\n");

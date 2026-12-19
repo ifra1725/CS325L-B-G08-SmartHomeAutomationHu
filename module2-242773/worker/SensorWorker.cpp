@@ -11,6 +11,7 @@
 #include <cstring>
 
 volatile sig_atomic_t stopFlag = 0;
+volatile sig_atomic_t emergencyFlag = 0;
 
 pthread_mutex_t bufferMutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -25,7 +26,10 @@ int guiFd = -1;
 
 void handleSignal(int signal)
 {
-    stopFlag = 1;
+    if (signal == SIGUSR1)
+        emergencyFlag = 1;
+    else
+        stopFlag = 1;
 }
 
 bool waitSemaphore(sem_t* semaphore)
@@ -57,7 +61,15 @@ void* samplingThread(void* arg)
         std::string value;
         int id;
 
-        switch (sensorCount % 3)
+        if (emergencyFlag)
+        {
+            emergencyFlag = 0;
+            id = 1;
+            type = "TEMPERATURE";
+            value = "62.0";
+            std::cout << "[SensorWorker] Emergency temperature event generated.\n";
+        }
+        else switch (sensorCount % 3)
         {
             case 0:
                 id = 1;
@@ -180,6 +192,7 @@ int main(int argc, char* argv[])
 
     signal(SIGINT, handleSignal);
     signal(SIGTERM, handleSignal);
+    signal(SIGUSR1, handleSignal);
     signal(SIGPIPE, SIG_IGN);
 
     std::string fifoPath = argv[1];
