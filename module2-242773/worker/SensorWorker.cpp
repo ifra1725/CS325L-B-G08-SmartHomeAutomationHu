@@ -9,6 +9,8 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <cstring>
+#include <cstdlib>
+#include <climits>
 
 volatile sig_atomic_t stopFlag = 0;
 volatile sig_atomic_t emergencyFlag = 0;
@@ -23,6 +25,7 @@ bool bufferReady = false;
 
 std::string guiFifoPath;
 int guiFd = -1;
+int parentPipeFd = -1;
 
 void handleSignal(int signal)
 {
@@ -30,6 +33,32 @@ void handleSignal(int signal)
         emergencyFlag = 1;
     else
         stopFlag = 1;
+}
+
+bool writeToParentPipe(const std::string& message)
+{
+    if (parentPipeFd == -1)
+        return true;
+
+    size_t offset = 0;
+
+    while (offset < message.size())
+    {
+        ssize_t written = write(
+            parentPipeFd,
+            message.data() + offset,
+            message.size() - offset
+        );
+
+        if (written > 0)
+            offset += static_cast<size_t>(written);
+        else if (written == -1 && errno == EINTR)
+            continue;
+        else
+            return false;
+    }
+
+    return true;
 }
 
 bool waitSemaphore(sem_t* semaphore)
@@ -152,6 +181,16 @@ void* senderThread(void* arg)
 
         std::cout << "Sent to Rule Engine: " << message;
 
+        // Report the same sensor message to Sensor Parent through
+        // the inherited unnamed-pipe write descriptor.
+        if (parentPipeFd != -1 &&
+            !writeToParentPipe(message))
+        {
+            perror("Unnamed pipe write failed");
+            close(parentPipeFd);
+            parentPipeFd = -1;
+        }
+
         if (!guiFifoPath.empty())
         {
             if (guiFd == -1)
@@ -200,6 +239,23 @@ int main(int argc, char* argv[])
     if (argc >= 3)
     {
         guiFifoPath = argv[2];
+    }
+
+    if (argc >= 4)
+    {
+        char* end = nullptr;
+        long parsed = std::strtol(argv[3], &end, 10);
+
+        if (end != argv[3] && *end == '\0' &&
+            parsed >= 0 && parsed <= INT_MAX)
+        {
+            parentPipeFd = static_cast<int>(parsed);
+        }
+        else
+        {
+            std::cerr << "Invalid parent pipe descriptor." << std::endl;
+            return 1;
+        }
     }
 
     int fd = open(fifoPath.c_str(), O_WRONLY);
@@ -311,6 +367,12 @@ int main(int argc, char* argv[])
     {
         close(guiFd);
         guiFd = -1;
+    }
+
+    if (parentPipeFd != -1)
+    {
+        close(parentPipeFd);
+        parentPipeFd = -1;
     }
 
     pthread_mutex_destroy(&bufferMutex);

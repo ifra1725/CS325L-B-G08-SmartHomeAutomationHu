@@ -1,0 +1,11 @@
+Process_Count,Algorithm,Average_Time_ms,Iterations,Status
+5,Banker's Safety,0.00398992,5000,SAFE
+5,Deadlock Detection,0.00200149,5000,DEADLOCK DETECTED
+10,Banker's Safety,0.00434612,5000,SAFE
+10,Deadlock Detection,0.00190507,5000,DEADLOCK DETECTED
+20,Banker's Safety,0.00745212,5000,SAFE
+20,Deadlock Detection,0.00436453,5000,DEADLOCK DETECTED
+50,Banker's Safety,0.0200559,5000,SAFE
+50,Deadlock Detection,0.0117017,5000,DEADLOCK DETECTED
+100,Banker's Safety,0.0352226,5000,SAFE
+100,Deadlock Detection,0.0156153,5000,DEADLOCK DETECTED

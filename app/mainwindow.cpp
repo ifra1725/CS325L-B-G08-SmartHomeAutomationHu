@@ -99,7 +99,8 @@ protected:
             painter.setFont(normal);
             painter.setPen(QColor("#334155"));
             painter.drawText(x + 16, cardY + 98,
-                             "Execution time: " + rows[i][2] + " us");
+                             "Execution time: " +
+                             QString::number(rows[i][2].toDouble(), 'f', 6) + " ms");
 
             painter.setFont(small);
             painter.setPen(QColor("#64748b"));
@@ -120,8 +121,8 @@ protected:
         painter.drawText(30, chartY, "EXECUTION TIME COMPARISON");
 
         bool ok1 = false, ok2 = false;
-        int t1 = rows[0][2].toInt(&ok1);
-        int t2 = rows[1][2].toInt(&ok2);
+        double t1 = rows[0][2].toDouble(&ok1);
+        double t2 = rows[1][2].toDouble(&ok2);
 
         if (!ok1 || !ok2) {
             painter.setFont(normal);
@@ -129,13 +130,14 @@ protected:
             return;
         }
 
-        int maxTime = qMax(1, qMax(t1, t2));
+        double maxTime = qMax(0.000001, qMax(t1, t2));
         int barMaxWidth = qMax(100, width() - 220);
 
         for (int i = 0; i < 2; ++i) {
             int y = chartY + 28 + i * 48;
-            int value = i == 0 ? t1 : t2;
-            int barWidth = qMax(4, barMaxWidth * value / maxTime);
+            double value = i == 0 ? t1 : t2;
+            int barWidth = qMax(4, static_cast<int>(
+                barMaxWidth * value / maxTime));
 
             painter.setFont(small);
             painter.setPen(QColor("#334155"));
@@ -147,7 +149,7 @@ protected:
 
             painter.setPen(QColor("#0f172a"));
             painter.drawText(165 + barWidth, y + 18,
-                             QString::number(value) + " us");
+                             QString::number(value, 'f', 6) + " ms");
         }
     }
 

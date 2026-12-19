@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <signal.h>
 #include <cstdlib>
+#include <cstdio>
 #include <cerrno>
 
 volatile sig_atomic_t stopFlag = 0;
@@ -61,16 +62,30 @@ int main(int argc, char* argv[])
     std::cout << "Sensor Network Parent Started"
               << std::endl;
 
+    int pipeFd[2];
+
+    if (pipe(pipeFd) == -1)
+    {
+        perror("Unnamed pipe creation failed");
+        return 1;
+    }
+
     pid_t pid = fork();
 
     if (pid < 0)
     {
         perror("Fork failed");
+        close(pipeFd[0]);
+        close(pipeFd[1]);
         return 1;
     }
 
     if (pid == 0)
     {
+        close(pipeFd[0]);
+
+        char pipeFdArg[32];
+        snprintf(pipeFdArg, sizeof(pipeFdArg), "%d", pipeFd[1]);
         if (emergencyPgid > 1 && setpgid(0, emergencyPgid) == -1)
         {
             perror("SensorWorker process-group join failed");
@@ -78,11 +93,13 @@ int main(int argc, char* argv[])
         }
 
         execl(workerPath, workerPath,
-              fifoPath, guiFifoPath, (char*)nullptr);
+              fifoPath, guiFifoPath, pipeFdArg, (char*)nullptr);
 
         perror("Exec failed");
         _exit(127);
     }
+
+    close(pipeFd[1]);
 
     if (emergencyPgid > 1)
     {
@@ -94,6 +111,39 @@ int main(int argc, char* argv[])
     std::cout << "SensorWorker PID: "
               << pid << " PGID: " << emergencyPgid << std::endl;
 
+    // Read sensor messages from SensorWorker through the unnamed pipe.
+    char buffer[512];
+
+    while (true)
+    {
+        if (stopFlag)
+            kill(pid, SIGTERM);
+
+        ssize_t count = read(pipeFd[0], buffer, sizeof(buffer));
+
+        if (count > 0)
+        {
+            std::cout << "[Parent received from SensorWorker] ";
+            std::cout.write(buffer, count);
+            std::cout.flush();
+        }
+        else if (count == 0)
+        {
+            break;
+        }
+        else if (errno == EINTR)
+        {
+            continue;
+        }
+        else
+        {
+            perror("Unnamed pipe read failed");
+            break;
+        }
+    }
+
+    close(pipeFd[0]);
+
     int status;
     pid_t result;
 
@@ -102,9 +152,7 @@ int main(int argc, char* argv[])
         result = waitpid(pid, &status, 0);
 
         if (result == -1 && errno == EINTR && stopFlag)
-        {
             kill(pid, SIGTERM);
-        }
 
     } while (result == -1 && errno == EINTR);
 
