@@ -1,7 +1,8 @@
 From 4cf5364a998d909bee42240c40dd6417424c6f20 Mon Sep 17 00:00:00 2001
 From: "Ifra Abdullah Khan (242719)" <ifraabdullah72@gmail.com>
 Date: Sat, 19 Dec 2026 02:11:03 +0500
-Subject: [PATCH] xv6: add getdevcount syscall, lifecycle tracking, and devtest
+Subject: [PATCH 1/2] xv6: add getdevcount syscall, lifecycle tracking, and
+ devtest
 
 ---
  xv6/kernel/defs.h    |  1 +
@@ -203,6 +204,56 @@ index 4d054e8..76f23b9 100644
  entry("uptime");
  entry("sync");
 +entry("getdevcount");
+-- 
+2.53.0
+
+
+From 516ab03b200a6e11e5841d8e37c6eba817272db8 Mon Sep 17 00:00:00 2001
+From: "Ifra Abdullah Khan (242719)" <ifraabdullah72@gmail.com>
+Date: Sat, 19 Dec 2026 22:04:22 +0500
+Subject: [PATCH 2/2] xv6,docs: scope getdevcount to device tasks and add M2/M3
+ commands to README
+
+---
+ xv6/kernel/proc.c | 18 +++++++++++-------
+ 1 file changed, 11 insertions(+), 7 deletions(-)
+
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 78da393..1d31760 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -293,6 +293,8 @@ kfork(void)
+   np->cwd = idup(p->cwd);
+ 
+   safestrcpy(np->name, p->name, sizeof(p->name));
++  int is_dev_task = (strncmp(np->name, "devtest", sizeof(np->name)) == 0 ||
++                     strncmp(np->name, "devworker", sizeof(np->name)) == 0);
+ 
+   pid = np->pid;
+ 
+@@ -306,13 +308,15 @@ kfork(void)
+   np->state = RUNNABLE;
+   release(&np->lock);
+ 
+-  // Update kernel device-task lifecycle counter safely after releasing process locks
+-  acquire(&devcount_lock);
+-  dev_task_count++;
+-  int recorded_count = dev_task_count;
+-  release(&devcount_lock);
+-  printk("lifecycle[devmgr]: parent %d created child %d (devcount=%d)\n",
+-         p->pid, pid, recorded_count);
++  // Update kernel device-task lifecycle counter only for Device Manager tasks
++  if (is_dev_task) {
++    acquire(&devcount_lock);
++    dev_task_count++;
++    int recorded_count = dev_task_count;
++    release(&devcount_lock);
++    printk("lifecycle[devmgr]: parent %d created device task %d (devcount=%d)\n",
++           p->pid, pid, recorded_count);
++  }
+ 
+   return pid;
+ }
 -- 
 2.53.0
 
