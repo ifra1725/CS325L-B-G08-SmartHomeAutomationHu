@@ -724,3 +724,18 @@ procdump(void)
     printk("\n");
   }
 }
+
+// Each live ruleworker represents one active rule in the xv6 demo.
+int
+kgetrulecount(void)
+{
+  int count = 0;
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if ((p->state == RUNNING || p->state == RUNNABLE || p->state == SLEEPING)
+        && strncmp(p->name, "ruleworker", sizeof(p->name)) == 0)
+      count++;
+    release(&p->lock);
+  }
+  return count;
+}

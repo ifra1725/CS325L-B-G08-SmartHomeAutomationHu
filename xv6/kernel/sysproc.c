@@ -116,3 +116,9 @@ sys_getdevcount(void)
 {
   return kgetdevcount();
 }
+
+uint64
+sys_getrulecount(void)
+{
+  return kgetrulecount();
+}
