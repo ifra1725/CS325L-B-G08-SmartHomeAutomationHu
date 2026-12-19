@@ -102,7 +102,7 @@ RuleEngineWidget::RuleEngineWidget(QWidget *parent): QWidget(parent),
         feed->appendPlainText(QTime::currentTime().toString("HH:mm:ss  ")+message);
     };
     const QString dir=QCoreApplication::applicationDirPath();
-    const QStringList types={"light","temperature","motion"};
+    const QStringList types={"LIGHT","TEMPERATURE","MOTION"};
     const QStringList commands={"1,Living Room Light,ON,2","3,Smart Fan,ON,2","2,Bedroom Light,ON,2"};
     const QStringList names={"Living Room Light","Smart Fan","Bedroom Light"};
     const QStringList tests={"Light below","Temperature above (°C)","Motion above (0 or 1 input)"};

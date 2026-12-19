@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <cstdio>
 #include <cmath>
+#include "sensortype.h"
 
 int main(int argc, char* argv[])
 {
@@ -12,7 +13,7 @@ int main(int argc, char* argv[])
     // Defaults preserve the original standalone M2 worker behavior.
     if (argc != 1 && argc != 4)
         return 1;
-    const std::string ruleType = argc == 4 ? argv[1] : "light";
+    const std::string ruleType = argc == 4 ? upperSensorType(argv[1]) : "LIGHT";
     const std::string limit = argc == 4 ? argv[2] : "30";
     std::string command = argc == 4 ? argv[3] : "1,Living Room Light,ON,2";
     command += '\n';
@@ -33,6 +34,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    type = upperSensorType(type);
     double reading, threshold;
     try
     {
@@ -51,7 +53,7 @@ int main(int argc, char* argv[])
     }
 
     std::cout << "Received: " << event << std::endl;
-    if (type == ruleType && (type == "light" ? reading < threshold : reading > threshold))
+    if (type == ruleType && (type == "LIGHT" ? reading < threshold : reading > threshold))
     {
         int fd = open("rule_to_device", O_WRONLY | O_NONBLOCK);
         if (fd == -1)

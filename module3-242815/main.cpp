@@ -17,6 +17,7 @@
 #include <sstream>
 #include <vector>
 #include <cmath>
+#include "sensortype.h"
 
 std::atomic<bool> stopRequested{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
@@ -107,7 +108,7 @@ struct SharedData
     pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
     sem_t jobs;
     std::queue<std::string> events;
-    std::vector<Rule> rules{{"light", "30", "1,Living Room Light,ON,2", true}};
+    std::vector<Rule> rules{{"LIGHT", "30", "1,Living Room Light,ON,2", true}};
     int processed = 0;
     int failed = 0;
     int lastResult = 0;
@@ -209,7 +210,7 @@ void* inputThread(void* arg)
     return nullptr;
 }
 
-// Return the actual type field, or an empty string for an invalid event.
+// Return the uppercase type, or an empty string for an invalid event.
 std::string sensorType(const std::string& event)
 {
     std::istringstream row(event);
@@ -232,7 +233,7 @@ std::string sensorType(const std::string& event)
     {
         return {};
     }
-    return type;
+    return upperSensorType(type);
 }
 
 void* evaluatorThread(void* arg)
@@ -271,7 +272,7 @@ void* evaluatorThread(void* arg)
         std::string type, limit, command;
         int enabled;
         while (config >> enabled >> type >> limit && std::getline(config >> std::ws, command))
-            updated.push_back({type, limit, command, enabled != 0});
+            updated.push_back({upperSensorType(type), limit, command, enabled != 0});
 
         pthread_mutex_lock(&data.mutex);
         if (!updated.empty())
