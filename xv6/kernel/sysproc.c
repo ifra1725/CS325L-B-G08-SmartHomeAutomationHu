@@ -116,3 +116,13 @@ sys_getdevcount(void)
 {
   return kgetdevcount();
 }
+
+uint64
+sys_getsensorticks(void)
+{
+  uint x;
+  acquire(&tickslock);
+  x = sensor_ticks;
+  release(&tickslock);
+  return x;
+}
