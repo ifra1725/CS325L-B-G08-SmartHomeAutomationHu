@@ -18,6 +18,7 @@
 #include <vector>
 #include <cmath>
 #include "sensortype.h"
+#include "emergencyrule.h"
 
 std::atomic<bool> stopRequested{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
@@ -239,6 +240,10 @@ std::string sensorType(const std::string& event)
 void* evaluatorThread(void* arg)
 {
     auto& data = *static_cast<SharedData*>(arg);
+    bool livingRoomSent = false;
+    bool bedroomSent = false;
+    std::string previousSession;
+
     while (!stopRequested)
     {
         // Sleep until there is a job or the input thread finishes.
@@ -280,8 +285,58 @@ void* evaluatorThread(void* arg)
         auto rules = data.rules;
         pthread_mutex_unlock(&data.mutex);
 
+        std::ifstream state("emergency-state.txt");
+        std::string session;
+        state >> session;
+
+        if (session != previousSession)
+        {
+            livingRoomSent = false;
+            bedroomSent = false;
+            previousSession = session;
+        }
+
+        const bool simulationActive =
+            !session.empty() && session != "OFF";
+
         const auto eventType = sensorType(event);
         int result = eventType.empty() ? 1 : 0;
+
+        if (eventType == "TEMPERATURE")
+        {
+            std::istringstream row(event);
+            std::string id, type, value;
+
+            std::getline(row, id, ',');
+            std::getline(row, type, ',');
+            std::getline(row, value, ',');
+
+            if (isEmergencyReading(type, std::stod(value)))
+            {
+                std::cout << "Emergency detected: "
+                          << value << " C" << std::endl;
+
+                if (simulationActive)
+                {
+                    if (!livingRoomSent)
+                    {
+                        livingRoomSent = runWorker(
+                            event, "EMERGENCY_TEMPERATURE", "60",
+                            "1,Living Room Light,ON,1") == 0;
+                    }
+
+                    if (!bedroomSent)
+                    {
+                        bedroomSent = runWorker(
+                            event, "EMERGENCY_TEMPERATURE", "60",
+                            "2,Bedroom Light,ON,1") == 0;
+                    }
+
+                    if (!livingRoomSent || !bedroomSent)
+                        result = 1;
+                }
+            }
+        }
         if (eventType.empty())
             std::cerr << "Invalid sensor event skipped.\n";
         for (const Rule& rule : rules)

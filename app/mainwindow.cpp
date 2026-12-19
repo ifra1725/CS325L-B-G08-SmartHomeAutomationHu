@@ -1,6 +1,10 @@
 #include "mainwindow.h"
 
 #include <QCoreApplication>
+#include <QFile>
+#include <QSaveFile>
+#include <QUuid>
+#include <QSignalBlocker>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -104,6 +108,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     const QString binDir = QCoreApplication::applicationDirPath();
 
+    QFile::remove(binDir + "/emergency-state.txt");
+
     // 1. Device Manager (creates rule_to_device & device_to_rule FIFOs)
     deviceManagerWidget = new DeviceManagerWidget(this);
     // 2. Rule Engine (creates sensor_to_rule & opens device_to_rule)
@@ -166,6 +172,24 @@ void MainWindow::startSensorBackend()
 
 void MainWindow::toggleEmergencyMode(bool enabled)
 {
+    const QString statePath =
+        QCoreApplication::applicationDirPath()
+        + "/emergency-state.txt";
+
+    QSaveFile state(statePath);
+    QByteArray value = enabled
+        ? QUuid::createUuid().toString().toUtf8()
+        : QByteArray("OFF");
+
+    if (!state.open(QIODevice::WriteOnly) ||
+        state.write(value) != value.size() ||
+        !state.commit()) {
+        QSignalBlocker blocker(emergencyButton);
+        emergencyButton->setChecked(emergencyActive);
+        fprintf(stderr, "Failed to update simulation state.\n");
+        return;
+    }
+
     emergencyActive = enabled;
 
     if (enabled) {
@@ -204,6 +228,9 @@ void MainWindow::performCleanShutdown()
         return;
     }
     shutdownDone = true;
+
+    QFile::remove(QCoreApplication::applicationDirPath()
+                  + "/emergency-state.txt");
 
     printf("[App] Starting unified clean shutdown across all 3 modules...\n");
     std::fflush(stdout);
