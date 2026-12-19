@@ -53,7 +53,16 @@ int main(int argc, char* argv[])
     }
 
     std::cout << "Received: " << event << std::endl;
-    if (type == ruleType && (type == "LIGHT" ? reading < threshold : reading > threshold))
+    const bool matches = type == "LIGHT"
+        ? reading < threshold
+        : reading > threshold;
+
+    const bool emergencyMatch =
+        ruleType == "EMERGENCY_TEMPERATURE"
+        && type == "TEMPERATURE"
+        && reading >= threshold;
+
+    if (emergencyMatch || (type == ruleType && matches))
     {
         int fd = open("rule_to_device", O_WRONLY | O_NONBLOCK);
         if (fd == -1)

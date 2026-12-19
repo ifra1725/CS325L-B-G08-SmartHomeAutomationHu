@@ -182,7 +182,8 @@ RuleEngineWidget::RuleEngineWidget(QWidget *parent): QWidget(parent),
     connect(engine,&QProcess::readyReadStandardOutput,this,[=](){
         while(engine->canReadLine()){
             QString line=QString::fromUtf8(engine->readLine()).trimmed();
-            if(line.startsWith("Sensor:") || line.startsWith("Command sent:") ||
+            if(line.startsWith("Emergency detected:") ||
+               line.startsWith("Sensor:") || line.startsWith("Command sent:") ||
                line.startsWith("Events processed:") || line.contains("unavailable") ||
                line.contains("Invalid") || line.contains("failed"))log(line);
         }

@@ -1,0 +1,591 @@
+diff --git a/xv6/Makefile b/xv6/Makefile
+new file mode 100644
+index 0000000..6e1abe3
+--- /dev/null
++++ b/xv6/Makefile
+@@ -0,0 +1,209 @@
++K=kernel
++U=user
++
++OBJS = \
++  $K/entry.o \
++  $K/start.o \
++  $K/console.o \
++  $K/printk.o \
++  $K/uart.o \
++  $K/kalloc.o \
++  $K/spinlock.o \
++  $K/string.o \
++  $K/main.o \
++  $K/vm.o \
++  $K/proc.o \
++  $K/swtch.o \
++  $K/trampoline.o \
++  $K/trap.o \
++  $K/syscall.o \
++  $K/sysproc.o \
++  $K/bio.o \
++  $K/fs.o \
++  $K/log.o \
++  $K/sleeplock.o \
++  $K/file.o \
++  $K/pipe.o \
++  $K/exec.o \
++  $K/sysfile.o \
++  $K/kernelvec.o \
++  $K/plic.o \
++  $K/virtio_disk.o
++
++# riscv64-unknown-elf- or riscv64-linux-gnu-
++# perhaps in /opt/riscv/bin
++#TOOLPREFIX = 
++
++# Try to infer the correct TOOLPREFIX if not set
++ifndef TOOLPREFIX
++TOOLPREFIX := $(shell if riscv64-unknown-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-unknown-elf-'; \
++	elif riscv64-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-elf-'; \
++	elif riscv64-none-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-none-elf-'; \
++	elif riscv64-linux-gnu-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-linux-gnu-'; \
++	elif riscv64-unknown-linux-gnu-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-unknown-linux-gnu-'; \
++	else echo "***" 1>&2; \
++	echo "*** Error: Couldn't find a riscv64 version of GCC/binutils." 1>&2; \
++	echo "*** To turn off this error, run 'gmake TOOLPREFIX= ...'." 1>&2; \
++	echo "***" 1>&2; exit 1; fi)
++endif
++
++QEMU = qemu-system-riscv64
++MIN_QEMU_VERSION = 7.2
++
++CC = $(TOOLPREFIX)gcc
++LD = $(TOOLPREFIX)ld
++OBJCOPY = $(TOOLPREFIX)objcopy
++OBJDUMP = $(TOOLPREFIX)objdump
++
++# Deterministic builds.
++DETFLAGS = -ffile-prefix-map=$(CURDIR)=.
++
++CFLAGS = -Wall -Werror -Wno-unknown-attributes -O -fno-omit-frame-pointer -ggdb -gdwarf-2
++CFLAGS += $(DETFLAGS)
++CFLAGS += -march=rv64gc
++CFLAGS += -std=gnu99
++CFLAGS += -MD
++CFLAGS += -mcmodel=medany
++CFLAGS += -ffreestanding
++CFLAGS += -fno-common -nostdlib
++CFLAGS += -fno-delete-null-pointer-checks
++CFLAGS += -fno-builtin-strncpy -fno-builtin-strncmp -fno-builtin-strlen -fno-builtin-memset
++CFLAGS += -fno-builtin-memmove -fno-builtin-memcmp -fno-builtin-log -fno-builtin-bzero
++CFLAGS += -fno-builtin-strchr -fno-builtin-exit -fno-builtin-malloc -fno-builtin-putc
++CFLAGS += -fno-builtin-free
++CFLAGS += -fno-builtin-memcpy -Wno-main
++CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
++CFLAGS += -I.
++CFLAGS += $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
++
++# Disable PIE when possible (for Ubuntu 16.10 toolchain)
++ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]no-pie'),)
++CFLAGS += -fno-pie -no-pie
++endif
++ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]nopie'),)
++CFLAGS += -fno-pie -nopie
++endif
++
++LDFLAGS = -z max-page-size=4096
++
++$K/kernel: $(OBJS) $K/kernel.ld
++	$(LD) $(LDFLAGS) -T $K/kernel.ld -o $K/kernel $(OBJS) 
++	$(OBJDUMP) -S $K/kernel > $K/kernel.asm
++	$(OBJDUMP) -t $K/kernel | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $K/kernel.sym
++
++$K/%.o: $K/%.S
++	$(CC) -march=rv64gc -g $(DETFLAGS) -c -o $@ $<
++
++tags: $(OBJS)
++	etags kernel/*.S kernel/*.c
++
++ULIB = $U/ulib.o $U/usys.o $U/printf.o $U/umalloc.o
++
++_%: %.o $(ULIB) $U/user.ld
++	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $< $(ULIB)
++	$(OBJDUMP) -S $@ > $*.asm
++	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $*.sym
++
++$U/usys.S : $U/usys.pl
++	perl $U/usys.pl > $U/usys.S
++
++$U/usys.o : $U/usys.S
++	$(CC) $(CFLAGS) -c -o $U/usys.o $U/usys.S
++
++$U/_forktest: $U/forktest.o $(ULIB)
++	# forktest has less library code linked in - needs to be small
++	# in order to be able to max out the proc table.
++	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
++	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
++
++mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
++	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
++
++# Prevent deletion of intermediate files, e.g. cat.o, after first build, so
++# that disk image changes after first build are persistent until clean.  More
++# details:
++# http://www.gnu.org/software/make/manual/html_node/Chained-Rules.html
++.PRECIOUS: %.o
++
++UPROGS=\
++	$U/_cat\
++	$U/_echo\
++	$U/_forktest\
++	$U/_grep\
++	$U/_init\
++	$U/_kill\
++	$U/_ln\
++	$U/_ls\
++	$U/_mkdir\
++	$U/_rm\
++	$U/_sh\
++	$U/_stressfs\
++	$U/_usertests\
++	$U/_grind\
++	$U/_wc\
++	$U/_zombie\
++	$U/_logstress\
++	$U/_forphan\
++	$U/_dorphan\
++	$U/_devtest\
++	$U/_sensortest\
++	$U/_sync\
++
++UPROGS += $U/_ruleworker $U/_ruletest
++
++fs.img: mkfs/mkfs README $(UPROGS)
++	mkfs/mkfs fs.img README $(UPROGS)
++
++-include kernel/*.d user/*.d
++
++clean: 
++	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
++	*/*.o */*.d */*.asm */*.sym \
++	$K/kernel fs.img \
++	mkfs/mkfs .gdbinit \
++        $U/usys.S \
++	$(UPROGS)
++
++# try to generate a unique GDB port
++GDBPORT = $(shell expr `id -u` % 5000 + 25000)
++# QEMU's gdb stub command line changed in 0.11
++QEMUGDB = $(shell if $(QEMU) -help | grep -q '^-gdb'; \
++	then echo "-gdb tcp::$(GDBPORT)"; \
++	else echo "-s -p $(GDBPORT)"; fi)
++ifndef CPUS
++CPUS := 3
++endif
++
++QEMUOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -nographic
++QEMUOPTS += -global virtio-mmio.force-legacy=false
++QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
++QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
++
++qemu: check-qemu-version $K/kernel fs.img
++	$(QEMU) $(QEMUOPTS)
++
++.gdbinit: .gdbinit.tmpl-riscv
++	sed "s/:1234/:$(GDBPORT)/" < $^ > $@
++
++qemu-gdb: $K/kernel .gdbinit fs.img
++	@echo "*** Now run 'gdb' in another window." 1>&2
++	$(QEMU) $(QEMUOPTS) -S $(QEMUGDB)
++
++print-gdbport:
++	@echo $(GDBPORT)
++
++QEMU_VERSION := $(shell $(QEMU) --version | head -n 1 | sed -E 's/^QEMU emulator version ([0-9]+\.[0-9]+)\..*/\1/')
++check-qemu-version:
++	@if [ "$(shell echo "$(QEMU_VERSION) >= $(MIN_QEMU_VERSION)" | bc)" -eq 0 ]; then \
++		echo "ERROR: Need qemu version >= $(MIN_QEMU_VERSION)"; \
++		exit 1; \
++	fi
++
++.PHONY: fmt
++fmt:
++	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
+diff --git a/xv6/kernel/defs.h b/xv6/kernel/defs.h
+index 0ae6896..c1d6449 100644
+--- a/xv6/kernel/defs.h
++++ b/xv6/kernel/defs.h
+@@ -103,6 +103,7 @@ void            yield(void);
+ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
+ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
+ void            procdump(void);
++int             kgetdevcount(void);
+ 
+ // swtch.S
+ void            swtch(struct context*, struct context*);
+@@ -140,6 +141,7 @@ void            syscall();
+ 
+ // trap.c
+ extern uint     ticks;
++extern uint     sensor_ticks;
+ void            trapinit(void);
+ void            trapinithart(void);
+ extern struct spinlock tickslock;
+@@ -184,3 +186,5 @@ void            virtio_disk_intr(void);
+ 
+ // number of elements in fixed-size array
+ #define NELEM(x) (sizeof(x) / sizeof((x)[0]))
++
++int kgetrulecount(void);
+diff --git a/xv6/kernel/exec.c b/xv6/kernel/exec.c
+index 8c9673f..68c62f2 100644
+--- a/xv6/kernel/exec.c
++++ b/xv6/kernel/exec.c
+@@ -127,7 +127,9 @@ kexec(char *path, char **argv)
+   for (last = s = path; *s; s++)
+     if (*s == '/')
+       last = s + 1;
++  acquire(&p->lock);
+   safestrcpy(p->name, last, sizeof(p->name));
++  release(&p->lock);
+ 
+   // Commit to the user image.
+   oldpagetable = p->pagetable;
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 31f23a3..78da393 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -15,6 +15,10 @@ struct proc *initproc;
+ int nextpid = 1;
+ struct spinlock pid_lock;
+ 
++// Device-task lifecycle counter exposed via getdevcount()
++int dev_task_count = 0;
++struct spinlock devcount_lock;
++
+ extern void forkret(void);
+ static void freeproc(struct proc *p);
+ 
+@@ -51,6 +55,7 @@ procinit(void)
+ 
+   initlock(&pid_lock, "nextpid");
+   initlock(&wait_lock, "wait_lock");
++  initlock(&devcount_lock, "devcount");
+   for (p = proc; p < &proc[NPROC]; p++) {
+     initlock(&p->lock, "proc");
+     p->state = UNUSED;
+@@ -301,9 +306,27 @@ kfork(void)
+   np->state = RUNNABLE;
+   release(&np->lock);
+ 
++  // Update kernel device-task lifecycle counter safely after releasing process locks
++  acquire(&devcount_lock);
++  dev_task_count++;
++  int recorded_count = dev_task_count;
++  release(&devcount_lock);
++  printk("lifecycle[devmgr]: parent %d created child %d (devcount=%d)\n",
++         p->pid, pid, recorded_count);
++
+   return pid;
+ }
+ 
++int
++kgetdevcount(void)
++{
++  int count;
++  acquire(&devcount_lock);
++  count = dev_task_count;
++  release(&devcount_lock);
++  return count;
++}
++
+ // Pass p's abandoned children to init.
+ // Caller must hold wait_lock.
+ void
+@@ -701,3 +724,18 @@ procdump(void)
+     printk("\n");
+   }
+ }
++
++// Each live ruleworker represents one active rule in the xv6 demo.
++int
++kgetrulecount(void)
++{
++  int count = 0;
++  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
++    acquire(&p->lock);
++    if ((p->state == RUNNING || p->state == RUNNABLE || p->state == SLEEPING)
++        && strncmp(p->name, "ruleworker", sizeof(p->name)) == 0)
++      count++;
++    release(&p->lock);
++  }
++  return count;
++}
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index 1800f20..197fe2e 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -103,6 +103,9 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
++extern uint64 sys_getdevcount(void);
++extern uint64 sys_getsensorticks(void);
++extern uint64 sys_getrulecount(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -128,8 +131,11 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_unlink]  = sys_unlink,
+   [SYS_link]    = sys_link,
+   [SYS_mkdir]   = sys_mkdir,
+-  [SYS_close]   = sys_close,
+-  [SYS_sync]    = sys_sync,
++  [SYS_close]       = sys_close,
++  [SYS_sync]        = sys_sync,
++  [SYS_getdevcount] = sys_getdevcount,
++  [SYS_getsensorticks] = sys_getsensorticks,
++  [SYS_getrulecount] = sys_getrulecount,
+   // clang-format on
+ };
+ 
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index 5a4a39f..fa35be8 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -19,5 +19,8 @@
+ #define SYS_unlink 18
+ #define SYS_link   19
+ #define SYS_mkdir  20
+-#define SYS_close  21
+-#define SYS_sync   22
++#define SYS_close       21
++#define SYS_sync        22
++#define SYS_getdevcount 23
++#define SYS_getsensorticks 24
++#define SYS_getrulecount 25
+diff --git a/xv6/kernel/sysproc.c b/xv6/kernel/sysproc.c
+index cd25557..ffd0716 100644
+--- a/xv6/kernel/sysproc.c
++++ b/xv6/kernel/sysproc.c
+@@ -110,3 +110,25 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++uint64
++sys_getdevcount(void)
++{
++  return kgetdevcount();
++}
++
++uint64
++sys_getsensorticks(void)
++{
++  uint x;
++  acquire(&tickslock);
++  x = sensor_ticks;
++  release(&tickslock);
++  return x;
++}
++
++uint64
++sys_getrulecount(void)
++{
++  return kgetrulecount();
++}
+diff --git a/xv6/kernel/trap.c b/xv6/kernel/trap.c
+index 00e99bc..b47e7d6 100644
+--- a/xv6/kernel/trap.c
++++ b/xv6/kernel/trap.c
+@@ -8,6 +8,7 @@
+ 
+ struct spinlock tickslock;
+ uint ticks;
++uint sensor_ticks = 0;
+ 
+ extern char trampoline[], uservec[];
+ 
+@@ -169,6 +170,7 @@ clockintr()
+   if (cpuid() == 0) {
+     acquire(&tickslock);
+     ticks++;
++    sensor_ticks++;
+     wakeup(&ticks);
+     release(&tickslock);
+   }
+diff --git a/xv6/user/devtest.c b/xv6/user/devtest.c
+new file mode 100644
+index 0000000..92a3dcd
+--- /dev/null
++++ b/xv6/user/devtest.c
+@@ -0,0 +1,47 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++int
++main(int argc, char *argv[])
++{
++  (void)argc;
++  (void)argv;
++
++  const char *tasks[3] = {
++    "Living Room Light -> ON",
++    "Smart Fan -> ON",
++    "Air Conditioner -> ON"
++  };
++
++  int before = getdevcount();
++  printf("devtest: initial kernel device-task count = %d\n", before);
++
++  for (int i = 0; i < 3; i++) {
++    int pid = fork();
++    if (pid < 0) {
++      printf("devtest: fork failed at task %d\n", i);
++      exit(1);
++    }
++    if (pid == 0) {
++      printf("devtest: child PID %d executing device task [%s]\n", getpid(), tasks[i]);
++      exit(0);
++    }
++  }
++
++  for (int i = 0; i < 3; i++) {
++    wait(0);
++  }
++
++  int after = getdevcount();
++  printf("devtest: updated kernel device-task count = %d (delta = +%d)\n",
++         after, after - before);
++
++  if (after >= before + 3) {
++    printf("devtest: PASS\n");
++  } else {
++    printf("devtest: FAIL\n");
++  }
++
++  exit(0);
++}
+diff --git a/xv6/user/ruletest.c b/xv6/user/ruletest.c
+new file mode 100644
+index 0000000..bc2e7c5
+--- /dev/null
++++ b/xv6/user/ruletest.c
+@@ -0,0 +1,34 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++  int before = getrulecount();
++  printf("Before worker = %d\n", before);
++  int pid = fork();
++  if (pid < 0) {
++    printf("FAIL - fork\n");
++    exit(1);
++  }
++  if (pid == 0) {
++    char *args[] = { "ruleworker", 0 };
++    exec(args[0], args);
++    printf("FAIL - exec ruleworker\n");
++    exit(-1);
++  }
++
++  int during = -1;
++  if (wait(&during) != pid) {
++    printf("FAIL - wait\n");
++    exit(1);
++  }
++  int after = getrulecount();
++  printf("After worker = %d\n", after);
++  if (before < 0 || during != before + 1 || after != before) {
++    printf("FAIL - unexpected count\n");
++    exit(1);
++  }
++  printf("PASS - getrulecount\n");
++  exit(0);
++}
+diff --git a/xv6/user/ruleworker.c b/xv6/user/ruleworker.c
+new file mode 100644
+index 0000000..aa62024
+--- /dev/null
++++ b/xv6/user/ruleworker.c
+@@ -0,0 +1,11 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++  int during = getrulecount();
++  printf("During worker = %d\n", during);
++  // Send the observed count to the parent via wait().
++  exit(during);
++}
+diff --git a/xv6/user/sensortest.c b/xv6/user/sensortest.c
+new file mode 100644
+index 0000000..03d8c75
+--- /dev/null
++++ b/xv6/user/sensortest.c
+@@ -0,0 +1,27 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++int
++main(int argc, char *argv[])
++{
++  (void)argc;
++  (void)argv;
++
++  int before = getsensorticks();
++  printf("sensortest: initial sensor ticks = %d\n", before);
++
++  pause(10);
++
++  int after = getsensorticks();
++  printf("sensortest: updated sensor ticks = %d (delta = +%d)\n",
++         after, after - before);
++
++  if (after > before) {
++    printf("sensortest: PASS\n");
++  } else {
++    printf("sensortest: FAIL\n");
++  }
++
++  exit(0);
++}
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index 29aad59..1703988 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -25,6 +25,8 @@ char *sys_sbrk(int, int);
+ int pause(int);
+ int uptime(void);
+ int sync(void);
++int getdevcount(void);
++int getsensorticks(void);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+@@ -48,3 +50,5 @@ void printf(const char *, ...) __attribute__((format(printf, 1, 2)));
+ // umalloc.c
+ void *malloc(uint);
+ void free(void *);
++
++int getrulecount(void);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 4d054e8..d546e7c 100644
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -43,3 +43,6 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++entry("getdevcount");
++entry("getsensorticks");
++entry("getrulecount");
