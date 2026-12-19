@@ -6,16 +6,20 @@
 #include <cstdio>
 #include <cmath>
 #include "sensortype.h"
+#include "emergencyrule.h"
 
 int main(int argc, char* argv[])
 {
     // Rule configuration comes from the parent's shared rule list.
     // Defaults preserve the original standalone M2 worker behavior.
-    if (argc != 1 && argc != 4)
+    if (argc != 1 && argc != 4 && argc != 5)
         return 1;
-    const std::string ruleType = argc == 4 ? upperSensorType(argv[1]) : "LIGHT";
-    const std::string limit = argc == 4 ? argv[2] : "30";
-    std::string command = argc == 4 ? argv[3] : "1,Living Room Light,ON,2";
+    const std::string ruleType = argc >= 4 ? upperSensorType(argv[1]) : "LIGHT";
+    const std::string limit = argc >= 4 ? argv[2] : "30";
+    std::string command = argc >= 4 ? argv[3] : "1,Living Room Light,ON,2";
+    const bool emergency = ruleType == "EMERGENCY_TEMPERATURE";
+    if (emergency != (argc == 5))
+        return 1;
     command += '\n';
 
     std::string event;
@@ -58,7 +62,7 @@ int main(int argc, char* argv[])
         : reading > threshold;
 
     const bool emergencyMatch =
-        ruleType == "EMERGENCY_TEMPERATURE"
+        emergency
         && type == "TEMPERATURE"
         && reading >= threshold;
 
@@ -69,6 +73,12 @@ int main(int argc, char* argv[])
         {
             perror("Device Manager unavailable");
             return 1;
+        }
+        // The GUI can clear or replace the session while this worker starts.
+        if (emergency && (!argv[4][0] || currentEmergencySession() != argv[4]))
+        {
+            close(fd);
+            return emergencyCancelled;
         }
         bool sent = write(fd, command.c_str(), command.size()) ==
                     static_cast<ssize_t>(command.size());

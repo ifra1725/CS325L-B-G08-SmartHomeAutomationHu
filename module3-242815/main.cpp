@@ -38,7 +38,8 @@ bool createFIFO(const char* name)
 }
 
 int runWorker(std::string event, const char* type,
-              const char* threshold, const char* command)
+              const char* threshold, const char* command,
+              const char* session = nullptr)
 {
     if (stopRequested)
         return 130;
@@ -61,8 +62,9 @@ int runWorker(std::string event, const char* type,
         if (fd[0] != STDIN_FILENO)
             close(fd[0]);
         std::signal(SIGINT, SIG_DFL);
+        // For ordinary rules the null session ends the argument list.
         execl("./RuleWorker", "RuleWorker", type, threshold,
-              command, static_cast<char*>(nullptr));
+              command, session, static_cast<char*>(nullptr));
         _exit(1);
     }
     close(fd[0]);
@@ -104,11 +106,17 @@ struct Rule
     bool enabled;
 };
 
+struct SensorEvent
+{
+    std::string line;
+    std::string session;
+};
+
 struct SharedData
 {
     pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
     sem_t jobs;
-    std::queue<std::string> events;
+    std::queue<SensorEvent> events;
     std::vector<Rule> rules{{"LIGHT", "30", "1,Living Room Light,ON,2", true}};
     int processed = 0;
     int failed = 0;
@@ -119,6 +127,8 @@ struct SharedData
 
 void enqueue(SharedData& data, const std::string& event)
 {
+    // A queued reading must not trigger lights in a later ON session.
+    const auto session = currentEmergencySession();
     pthread_mutex_lock(&data.mutex);
     if (data.events.size() >= 1000)
     {
@@ -126,7 +136,7 @@ void enqueue(SharedData& data, const std::string& event)
         std::cerr << "Event queue full; event skipped.\n";
         return;
     }
-    data.events.push(event);
+    data.events.push({event, session});
     pthread_mutex_unlock(&data.mutex);
     sem_post(&data.jobs);
 }
@@ -267,9 +277,11 @@ void* evaluatorThread(void* arg)
                 break;
             continue;
         }
-        std::string event = data.events.front();
+        const SensorEvent reading = data.events.front();
         data.events.pop();
         pthread_mutex_unlock(&data.mutex);
+        const auto& event = reading.line;
+        const auto& session = reading.session;
         std::cout << "Sensor: " << event << std::endl;
         // The widget replaces this file atomically; read one snapshot per event.
         std::ifstream config("rule-settings.txt");
@@ -285,19 +297,12 @@ void* evaluatorThread(void* arg)
         auto rules = data.rules;
         pthread_mutex_unlock(&data.mutex);
 
-        std::ifstream state("emergency-state.txt");
-        std::string session;
-        state >> session;
-
         if (session != previousSession)
         {
             livingRoomSent = false;
             bedroomSent = false;
             previousSession = session;
         }
-
-        const bool simulationActive =
-            !session.empty() && session != "OFF";
 
         const auto eventType = sensorType(event);
         int result = eventType.empty() ? 1 : 0;
@@ -316,24 +321,20 @@ void* evaluatorThread(void* arg)
                 std::cout << "Emergency detected: "
                           << value << " C" << std::endl;
 
-                if (simulationActive)
+                if (!session.empty())
                 {
-                    if (!livingRoomSent)
-                    {
-                        livingRoomSent = runWorker(
-                            event, "EMERGENCY_TEMPERATURE", "60",
-                            "1,Living Room Light,ON,1") == 0;
-                    }
-
-                    if (!bedroomSent)
-                    {
-                        bedroomSent = runWorker(
-                            event, "EMERGENCY_TEMPERATURE", "60",
-                            "2,Bedroom Light,ON,1") == 0;
-                    }
-
-                    if (!livingRoomSent || !bedroomSent)
-                        result = 1;
+                    auto sendLight = [&](bool& sent, const char* command) {
+                        if (sent || stopRequested || currentEmergencySession() != session)
+                            return;
+                        int status = runWorker(event, "EMERGENCY_TEMPERATURE", "60",
+                                               command, session.c_str());
+                        if (status == 0)
+                            sent = true;
+                        else if (status != emergencyCancelled)
+                            result = 1;
+                    };
+                    sendLight(livingRoomSent, "1,Living Room Light,ON,1");
+                    sendLight(bedroomSent, "2,Bedroom Light,ON,1");
                 }
             }
         }
