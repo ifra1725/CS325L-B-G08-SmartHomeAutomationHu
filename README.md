@@ -14,7 +14,7 @@ Air University Islamabad | Section V-B | Group G08
 | `module3-242815/` | Rao Ahmad (`242815`) | **Rule Engine** (rule evaluation engine, worker processes, FIFO/LRU page replacement, Qt panel) |
 | `app/` | Group Shared | Unified 3-tab Qt desktop hub (`SmartHomeHub`) combining all three modules, Emergency Mode UI control, and unified `SIGINT` shutdown |
 | `extra-feature/` | Group Shared | **Emergency Mode** using POSIX process groups (`setpgid`, `kill(-pgid, SIGUSR1)`, `kill(-pgid, SIGTERM)`, `waitpid`) + `EmergencyBenchmark` |
-| `xv6/` | Group Shared | MIT `xv6-riscv` kernel and user tests (`#23 getdevcount` + `devtest`; slots `#24 getsensorticks` and `#25 getrulecount` reserved for Members 2 & 3) |
+| `xv6/` | Group Shared | MIT `xv6-riscv` kernel and user tests (`#23 getdevcount` + `devtest`, `#24 getsensorticks` + `sensortest`, `#25 getrulecount` + `ruletest`) |
 | `patches/` | Group Shared | Kernel patches generated against baseline commit `73f997f` (`member1.patch`, `combined.patch`) |
 | `graphs/` | Group Shared | Benchmark CSV data, Python `matplotlib` plotting scripts, and PNG comparison graphs |
 | `report/` | Group Shared | Final project documentation and PDF report |
@@ -25,8 +25,6 @@ Air University Islamabad | Section V-B | Group G08
 
 - **Integrated Hub & C++ Modules:** `cmake`, `g++` (C++17), Qt Widgets (`qtbase5-dev` or Qt6 Widgets), `python3-matplotlib`
 - **xv6-riscv:** `gcc-riscv64-unknown-elf`, `qemu-system-misc` / `qemu-system-riscv`, `gdb-multiarch`
-
-> **Note for VMware Shared Folders (`/mnt/hgfs/...`):** Always copy/sync the repository into a native Linux directory (e.g. `~/SmartHome/SmartHomeGUI`) before building or running, because HGFS does not support `mkfifo` named pipes.
 
 ---
 
@@ -79,8 +77,10 @@ cd xv6
 make clean && make && make qemu
 ```
 
-Inside the xv6 shell, run the syscall test program(s):
+Inside the xv6 shell, run the syscall test programs:
 ```sh
 $ devtest
+$ sensortest
+$ ruletest
 ```
 Exit QEMU with `Ctrl+A` followed by `X`.
