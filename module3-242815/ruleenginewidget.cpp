@@ -105,7 +105,7 @@ RuleEngineWidget::RuleEngineWidget(QWidget *parent): QWidget(parent),
     const QStringList types={"LIGHT","TEMPERATURE","MOTION"};
     const QStringList commands={"1,Living Room Light,ON,2","3,Smart Fan,ON,2","2,Bedroom Light,ON,2"};
     const QStringList names={"Living Room Light","Smart Fan","Bedroom Light"};
-    const QStringList tests={"Light below","Temperature above (°C)","Motion above (0 or 1 input)"};
+    const QStringList tests={"Light below (lux)","Temperature above (°C)","Condition"};
     const QStringList colors={"#fffbeb","#ecfeff","#f5f3ff"};
     QVector<QCheckBox*> switches;
     QVector<QSpinBox*> limits;
@@ -117,9 +117,20 @@ RuleEngineWidget::RuleEngineWidget(QWidget *parent): QWidget(parent),
         auto *toggle=new QCheckBox;toggle->setChecked(i==0);
         switches.append(toggle);grid->addWidget(toggle,0,1);
         grid->addWidget(label(tests[i]),1,0);
-        auto *limit=new QSpinBox;limit->setRange(i==1?-50:0,i==2?0:100);
+        auto *limit=new QSpinBox;
+        if (i == 0) limit->setRange(0, 1000);
+        else if (i == 1) limit->setRange(-50, 100);
+        else limit->setRange(0, 0);
         limit->setValue(i==2?0:30);limit->setEnabled(i!=2);
-        limits.append(limit);grid->addWidget(limit,1,1);
+
+        limits.append(limit);
+        if (i == 2) {
+            limit->hide();
+            grid->addWidget(label("Motion detected (1)"),1,1);
+        } else {
+            grid->addWidget(limit,1,1);
+        }
+
     }
     auto *ack=label("Waiting for device feedback");
     ack->setTextFormat(Qt::PlainText);
