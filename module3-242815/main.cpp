@@ -18,6 +18,7 @@
 #include <vector>
 #include <cmath>
 #include "sensortype.h"
+#include "emergencyrule.h"
 
 std::atomic<bool> stopRequested{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
@@ -281,6 +282,22 @@ void* evaluatorThread(void* arg)
         pthread_mutex_unlock(&data.mutex);
 
         const auto eventType = sensorType(event);
+
+        if (eventType == "TEMPERATURE")
+        {
+            std::istringstream row(event);
+            std::string id, type, value;
+
+            std::getline(row, id, ',');
+            std::getline(row, type, ',');
+            std::getline(row, value, ',');
+
+            if (isEmergencyReading(type, std::stod(value)))
+            {
+                std::cout << "Emergency detected: "
+                          << value << " C" << std::endl;
+            }
+        }
         int result = eventType.empty() ? 1 : 0;
         if (eventType.empty())
             std::cerr << "Invalid sensor event skipped.\n";
