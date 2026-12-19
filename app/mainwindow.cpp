@@ -8,11 +8,152 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
+#include <QDir>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QTextStream>
+#include <QScrollArea>
 
 #include <cerrno>
 #include <cstdio>
 #include <signal.h>
 #include <unistd.h>
+
+
+// Displays Member 2's Banker Safety and Deadlock Detection results.
+class BankerResultsWidget : public QWidget
+{
+public:
+    explicit BankerResultsWidget(const QString &csvPath, QWidget *parent = nullptr)
+        : QWidget(parent), resultsPath(csvPath)
+    {
+        setMinimumSize(650, 490);
+        setStyleSheet("background-color: #f8fafc;");
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillRect(rect(), QColor("#f8fafc"));
+
+        QFont heading("Sans Serif", 19, QFont::Bold);
+        QFont normal("Sans Serif", 11);
+        QFont small("Sans Serif", 10);
+
+        painter.setPen(QColor("#0f172a"));
+        painter.setFont(heading);
+        painter.drawText(30, 48, "BANKER'S SAFETY & DEADLOCK ANALYSIS");
+
+        painter.setFont(normal);
+        painter.setPen(QColor("#64748b"));
+        painter.drawText(30, 76, "Member 2 | Algorithm results loaded from CSV");
+
+        QFile file(resultsPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            painter.setPen(QColor("#b91c1c"));
+            painter.drawText(30, 130,
+                "Could not open results CSV. Expected file: " + resultsPath);
+            return;
+        }
+
+        QTextStream stream(&file);
+        stream.readLine(); // CSV header
+
+        QStringList rows[2];
+        int count = 0;
+        while (!stream.atEnd() && count < 2) {
+            QString line = stream.readLine().trimmed();
+            if (!line.isEmpty()) {
+                rows[count++] = line.split(',');
+            }
+        }
+
+        if (count < 2 || rows[0].size() < 5 || rows[1].size() < 5) {
+            painter.setPen(QColor("#b91c1c"));
+            painter.drawText(30, 130, "CSV data is missing or invalid.");
+            return;
+        }
+
+        const int margin = 30;
+        const int gap = 18;
+        const int cardWidth = (width() - 2 * margin - gap) / 2;
+        const int cardY = 110;
+        const int cardHeight = 185;
+
+        for (int i = 0; i < 2; ++i) {
+            int x = margin + i * (cardWidth + gap);
+            painter.setPen(QPen(QColor("#e2e8f0"), 1));
+            painter.setBrush(Qt::white);
+            painter.drawRoundedRect(x, cardY, cardWidth, cardHeight, 12, 12);
+
+            painter.setFont(QFont("Sans Serif", 13, QFont::Bold));
+            painter.setPen(QColor("#0f172a"));
+            painter.drawText(x + 16, cardY + 30, rows[i][0]);
+
+            painter.setFont(QFont("Sans Serif", 12, QFont::Bold));
+            painter.setPen(i == 0 ? QColor("#047857") : QColor("#b91c1c"));
+            painter.drawText(x + 16, cardY + 62, rows[i][1]);
+
+            painter.setFont(normal);
+            painter.setPen(QColor("#334155"));
+            painter.drawText(x + 16, cardY + 98,
+                             "Execution time: " + rows[i][2] + " us");
+
+            painter.setFont(small);
+            painter.setPen(QColor("#64748b"));
+            painter.drawText(x + 16, cardY + 130,
+                             i == 0 ? "Safe sequence:" : "Blocked processes:");
+
+            painter.setPen(QColor("#0f172a"));
+            painter.drawText(QRect(x + 16, cardY + 140,
+                                   cardWidth - 28, 38),
+                             Qt::TextWordWrap,
+                             rows[i][i == 0 ? 3 : 4]);
+        }
+
+        // Execution-time comparison
+        const int chartY = 340;
+        painter.setFont(QFont("Sans Serif", 14, QFont::Bold));
+        painter.setPen(QColor("#0f172a"));
+        painter.drawText(30, chartY, "EXECUTION TIME COMPARISON");
+
+        bool ok1 = false, ok2 = false;
+        int t1 = rows[0][2].toInt(&ok1);
+        int t2 = rows[1][2].toInt(&ok2);
+
+        if (!ok1 || !ok2) {
+            painter.setFont(normal);
+            painter.drawText(30, chartY + 35, "Execution-time values are invalid.");
+            return;
+        }
+
+        int maxTime = qMax(1, qMax(t1, t2));
+        int barMaxWidth = qMax(100, width() - 220);
+
+        for (int i = 0; i < 2; ++i) {
+            int y = chartY + 28 + i * 48;
+            int value = i == 0 ? t1 : t2;
+            int barWidth = qMax(4, barMaxWidth * value / maxTime);
+
+            painter.setFont(small);
+            painter.setPen(QColor("#334155"));
+            painter.drawText(30, y + 18, i == 0 ? "Banker's Safety" : "Deadlock");
+
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(i == 0 ? QColor("#0d9488") : QColor("#6366f1"));
+            painter.drawRoundedRect(155, y, barWidth, 24, 5, 5);
+
+            painter.setPen(QColor("#0f172a"));
+            painter.drawText(165 + barWidth, y + 18,
+                             QString::number(value) + " us");
+        }
+    }
+
+private:
+    QString resultsPath;
+};
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -118,7 +259,33 @@ MainWindow::MainWindow(QWidget *parent)
     sensorNetworkWidget = new SensorNetworkWidget(binDir + "/sensor_to_gui", this);
 
     tabWidget->addTab(deviceManagerWidget, "Device Manager (Ifra)");
-    tabWidget->addTab(sensorNetworkWidget, "Sensor Network (Kashmala)");
+
+    // Combine Member 2's live sensor dashboard and algorithm results.
+    auto *sensorPage = new QWidget(tabWidget);
+    auto *sensorPageLayout = new QVBoxLayout(sensorPage);
+    sensorPageLayout->setContentsMargins(0, 0, 0, 0);
+
+    const QString projectRoot = QDir(binDir).filePath("../../");
+    const QString bankerCsv = QDir::cleanPath(
+        projectRoot + "/graphs/bankers_deadlock_results.csv");
+
+    auto *sensorScroll = new QScrollArea(sensorPage);
+    sensorScroll->setWidgetResizable(true);
+    sensorScroll->setFrameShape(QFrame::NoFrame);
+
+    auto *sensorContent = new QWidget;
+    auto *sensorContentLayout = new QVBoxLayout(sensorContent);
+    sensorContentLayout->setContentsMargins(0, 0, 0, 20);
+    sensorContentLayout->setSpacing(12);
+
+    sensorContentLayout->addWidget(sensorNetworkWidget);
+    sensorContentLayout->addWidget(
+        new BankerResultsWidget(bankerCsv, sensorContent));
+
+    sensorScroll->setWidget(sensorContent);
+    sensorPageLayout->addWidget(sensorScroll);
+
+    tabWidget->addTab(sensorPage, "Sensor Network (Kashmala)");
     tabWidget->addTab(ruleEngineWidget, "Rule Engine (Rao)");
 
     rootLayout->addWidget(tabWidget, 1);
