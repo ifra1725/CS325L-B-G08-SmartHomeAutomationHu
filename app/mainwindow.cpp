@@ -151,7 +151,8 @@ void MainWindow::startSensorBackend()
     QStringList args;
     args << (binDir + "/sensor_worker")
          << (binDir + "/sensor_to_rule")
-         << (binDir + "/sensor_to_gui");
+         << (binDir + "/sensor_to_gui")
+         << QString::number(emergencyCoordinator.processGroupId());
 
     sensorParentProcess->start(binDir + "/sensor_parent", args);
     if (!sensorParentProcess->waitForStarted(1500)) {

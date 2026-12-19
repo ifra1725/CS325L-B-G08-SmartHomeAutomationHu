@@ -46,6 +46,9 @@ int main(int argc, char* argv[])
     const char* guiFifoPath =
         (argc > 3) ? argv[3] : "./sensor_to_gui";
 
+    pid_t emergencyPgid =
+        (argc > 4) ? static_cast<pid_t>(std::strtol(argv[4], nullptr, 10)) : -1;
+
     signal(SIGINT, handleSignal);
     signal(SIGTERM, handleSignal);
 
@@ -68,6 +71,12 @@ int main(int argc, char* argv[])
 
     if (pid == 0)
     {
+        if (emergencyPgid > 1 && setpgid(0, emergencyPgid) == -1)
+        {
+            perror("SensorWorker process-group join failed");
+            _exit(1);
+        }
+
         execl(workerPath, workerPath,
               fifoPath, guiFifoPath, (char*)nullptr);
 
@@ -75,8 +84,15 @@ int main(int argc, char* argv[])
         _exit(127);
     }
 
+    if (emergencyPgid > 1)
+    {
+        if (setpgid(pid, emergencyPgid) == -1 &&
+            errno != EACCES && errno != ESRCH)
+            perror("Parent could not set SensorWorker process group");
+    }
+
     std::cout << "SensorWorker PID: "
-              << pid << std::endl;
+              << pid << " PGID: " << emergencyPgid << std::endl;
 
     int status;
     pid_t result;
